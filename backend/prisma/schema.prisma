@@ -1,0 +1,682 @@
+// =========================================================================
+// Pluss_Gestión - Esquema de base de datos (PostgreSQL)
+// =========================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// -------------------------------------------------------------------------
+// Enumeraciones
+// -------------------------------------------------------------------------
+
+enum UserRole {
+  ADMIN
+  TECHNICIAN
+  MANAGER
+}
+
+enum ProjectStatus {
+  DRAFT
+  PLANNED
+  ACTIVE
+  PAUSED
+  ON_HOLD
+  FINISHED
+  CANCELLED
+}
+
+enum AssignmentRole {
+  RESPONSIBLE
+  SUPPORT
+}
+
+enum ReportStatus {
+  DRAFT
+  SUBMITTED
+  VALIDATED
+  CLOSED
+}
+
+enum PhaseStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  BLOCKED
+}
+
+enum ObstacleStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+enum ObstaclePriority {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum DocumentType {
+  PLANO
+  COTIZACION
+  ORDEN_COMPRA
+  CONTRATO
+  ESPECIFICACION
+  MANUAL
+  ACTA
+  OTRO
+}
+
+enum DocumentStatus {
+  BORRADOR
+  EN_REVISION
+  APROBADO
+  OBSOLETO
+}
+
+enum PhotoCategory {
+  ANTES
+  DURANTE
+  DESPUES
+  EVIDENCIA
+  PROBLEMA
+  INSTALACION
+  MATERIAL
+  OTRO
+}
+
+enum NotificationChannel {
+  IN_APP
+  TELEGRAM
+  EMAIL
+}
+
+enum NotificationStatus {
+  SENT
+  FAILED
+  SKIPPED
+}
+
+enum Semaphore {
+  GREEN
+  YELLOW
+  RED
+}
+
+// -------------------------------------------------------------------------
+// Usuarios y seguridad
+// -------------------------------------------------------------------------
+
+model User {
+  id                 String    @id @default(cuid())
+  email              String    @unique
+  name               String
+  phone              String?
+  dpi                String?   @unique
+  passwordHash       String
+  role               UserRole
+  active             Boolean   @default(true)
+  mustChangePassword Boolean   @default(true)
+  lastLoginAt        DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+  deletedAt          DateTime?
+
+  createdProjects       Project[]              @relation("ProjectCreatedBy")
+  assignmentsAsUser     ProjectAssignment[]     @relation("AssignmentUser")
+  assignmentsGivenBy    ProjectAssignment[]     @relation("AssignmentAssignedBy")
+  assignmentsRemovedBy  ProjectAssignment[]     @relation("AssignmentUnassignedBy")
+  dailyReports          DailyReport[]           @relation("ReportTechnician")
+  validatedReports      DailyReport[]           @relation("ReportValidatedBy")
+  uploadedPhotos        DailyReportPhoto[]
+  reportedObstacles     Obstacle[]              @relation("ObstacleTechnician")
+  resolvedObstacles     Obstacle[]              @relation("ObstacleResolvedBy")
+  uploadedDocuments     Document[]
+  uploadedVersions      DocumentVersion[]
+  notifications         Notification[]
+  scoreEvents           TechnicianScoreEvent[]
+  auditLogs             AuditLog[]
+  refreshTokens         RefreshToken[]
+  statusChanges         ProjectStatusHistory[]
+  pausesCreated         ProjectPause[]          @relation("PauseCreatedBy")
+  pausesResumed         ProjectPause[]          @relation("PauseResumedBy")
+  settingsUpdated       SystemSetting[]
+  phasesResponsible     ProjectPhase[]
+  vehicleAssignments        VehicleAssignment[] @relation("VehicleAssignmentUser")
+  vehicleAssignmentsGivenBy VehicleAssignment[] @relation("VehicleAssignmentAssignedBy")
+  vehicleAssignmentsEndedBy VehicleAssignment[] @relation("VehicleAssignmentUnassignedBy")
+
+  @@index([role])
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  userAgent String?
+  ip        String?
+  revoked   Boolean   @default(false)
+  expiresAt DateTime
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// -------------------------------------------------------------------------
+// Clientes
+// -------------------------------------------------------------------------
+
+model Client {
+  id          String    @id @default(cuid())
+  name        String
+  legalName   String?
+  taxId       String?
+  address     String?
+  notes       String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  contacts ClientContact[]
+  projects Project[]
+
+  @@index([name])
+}
+
+model ClientContact {
+  id        String   @id @default(cuid())
+  clientId  String
+  name      String
+  position  String?
+  phone     String?
+  email     String?
+  isPrimary Boolean  @default(false)
+  notes     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  client            Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  primaryOfProjects Project[] @relation("ProjectPrimaryContact")
+
+  @@index([clientId])
+}
+
+// -------------------------------------------------------------------------
+// Proyectos
+// -------------------------------------------------------------------------
+
+model ProjectType {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  name        String
+  description String?
+  active      Boolean  @default(true)
+
+  projects  Project[]
+  templates PhaseTemplate[]
+}
+
+model Project {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  name      String
+
+  clientId          String
+  primaryContactId  String?
+  projectTypeId     String
+
+  locationAddress String?
+  locationLat     Float?
+  locationLng     Float?
+  objective       String?
+  description     String?
+  scope           String?
+  notes           String?
+
+  estimatedStartDate DateTime?
+  estimatedEndDate   DateTime?
+  actualStartDate    DateTime?
+  actualEndDate      DateTime?
+
+  status                    ProjectStatus @default(DRAFT)
+  accumulatedProgressPercent Decimal      @default(0) @db.Decimal(5, 2)
+
+  createdById String
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  client         Client         @relation(fields: [clientId], references: [id])
+  primaryContact ClientContact? @relation("ProjectPrimaryContact", fields: [primaryContactId], references: [id])
+  projectType    ProjectType    @relation(fields: [projectTypeId], references: [id])
+  createdBy      User           @relation("ProjectCreatedBy", fields: [createdById], references: [id])
+
+  financial       ProjectFinancial?
+  assignments     ProjectAssignment[]
+  phases          ProjectPhase[]
+  dailyReports    DailyReport[]
+  photos          DailyReportPhoto[]
+  obstacles       Obstacle[]
+  documents       Document[]
+  statusHistory   ProjectStatusHistory[]
+  pauses          ProjectPause[]
+  notifications   Notification[]
+  scoreEvents     TechnicianScoreEvent[]
+
+  @@index([status])
+  @@index([clientId])
+  @@index([projectTypeId])
+}
+
+model ProjectStatusHistory {
+  id             String        @id @default(cuid())
+  projectId      String
+  previousStatus ProjectStatus?
+  newStatus      ProjectStatus
+  userId         String
+  comment        String?
+  createdAt      DateTime      @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id])
+
+  @@index([projectId])
+}
+
+model ProjectPause {
+  id                    String    @id @default(cuid())
+  projectId             String
+  reason                String
+  startDate             DateTime
+  expectedResumeDate    DateTime?
+  actualResumeDate      DateTime?
+  comment               String?
+  createdById           String
+  resumedById           String?
+  createdAt             DateTime  @default(now())
+
+  project    Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdBy  User    @relation("PauseCreatedBy", fields: [createdById], references: [id])
+  resumedBy  User?   @relation("PauseResumedBy", fields: [resumedById], references: [id])
+
+  @@index([projectId])
+}
+
+model ProjectFinancial {
+  id               String   @id @default(cuid())
+  projectId        String   @unique
+  quotationNumber  String?
+  quotedAmount     Decimal? @db.Decimal(14, 2)
+  closedAmount     Decimal? @db.Decimal(14, 2)
+  advanceReceived  Decimal? @db.Decimal(14, 2)
+  currency         String   @default("GTQ")
+  financialStatus  String?
+  notes            String?
+  updatedAt        DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+}
+
+model ProjectAssignment {
+  id             String         @id @default(cuid())
+  projectId      String
+  userId         String
+  role           AssignmentRole
+  startDate      DateTime       @default(now())
+  endDate        DateTime?
+  active         Boolean        @default(true)
+  assignedById   String
+  unassignedById String?
+  createdAt      DateTime       @default(now())
+
+  project      Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user         User    @relation("AssignmentUser", fields: [userId], references: [id])
+  assignedBy   User    @relation("AssignmentAssignedBy", fields: [assignedById], references: [id])
+  unassignedBy User?   @relation("AssignmentUnassignedBy", fields: [unassignedById], references: [id])
+
+  @@index([projectId, active])
+  @@index([userId, active])
+}
+
+// -------------------------------------------------------------------------
+// Fases
+// -------------------------------------------------------------------------
+
+model PhaseTemplate {
+  id            String   @id @default(cuid())
+  name          String
+  projectTypeId String?
+  description   String?
+  active        Boolean  @default(true)
+  createdAt     DateTime @default(now())
+
+  projectType ProjectType?        @relation(fields: [projectTypeId], references: [id])
+  items       PhaseTemplateItem[]
+}
+
+model PhaseTemplateItem {
+  id             String  @id @default(cuid())
+  templateId     String
+  name           String
+  description    String?
+  order          Int
+  defaultPercent Decimal @db.Decimal(5, 2)
+
+  template PhaseTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+
+  @@index([templateId])
+}
+
+model ProjectPhase {
+  id                 String      @id @default(cuid())
+  projectId          String
+  name               String
+  description        String?
+  order              Int
+  percent            Decimal     @db.Decimal(5, 2)
+  responsibleUserId  String?
+  status             PhaseStatus @default(PENDING)
+  estimatedDate      DateTime?
+  actualDate         DateTime?
+  observations       String?
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
+
+  project     Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  responsible User?   @relation(fields: [responsibleUserId], references: [id])
+
+  @@index([projectId])
+}
+
+// -------------------------------------------------------------------------
+// Avance diario
+// -------------------------------------------------------------------------
+
+model DailyReport {
+  id            String   @id @default(cuid())
+  projectId     String
+  technicianId  String
+  reportDate    DateTime @db.Date
+
+  arrivalAt   DateTime?
+  workStartAt DateTime
+  workEndAt   DateTime?
+  departureAt DateTime?
+
+  dailyProgressPercent       Decimal @db.Decimal(5, 2)
+  accumulatedProgressPercent Decimal @db.Decimal(5, 2)
+
+  activities          String
+  notes               String?
+  needsSupport         Boolean  @default(false)
+  nextDayObjective     String?
+  additionalComments   String?
+
+  status              ReportStatus @default(DRAFT)
+  submittedAt         DateTime?
+  validatedById       String?
+  validatedAt         DateTime?
+  correctionRequested Boolean      @default(false)
+  correctionComment   String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project     Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  technician  User    @relation("ReportTechnician", fields: [technicianId], references: [id])
+  validatedBy User?   @relation("ReportValidatedBy", fields: [validatedById], references: [id])
+
+  photos       DailyReportPhoto[]
+  obstacles    Obstacle[]
+  scoreEvents  TechnicianScoreEvent[]
+
+  @@unique([projectId, technicianId, reportDate])
+  @@index([projectId, reportDate])
+  @@index([technicianId])
+}
+
+model DailyReportPhoto {
+  id            String        @id @default(cuid())
+  dailyReportId String
+  projectId     String
+  filePath      String
+  fileName      String
+  mimeType      String
+  sizeBytes     Int
+  category      PhotoCategory @default(OTRO)
+  description   String?
+  uploadedById  String
+  createdAt     DateTime      @default(now())
+
+  dailyReport DailyReport @relation(fields: [dailyReportId], references: [id], onDelete: Cascade)
+  project     Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  uploadedBy  User        @relation(fields: [uploadedById], references: [id])
+
+  @@index([dailyReportId])
+  @@index([projectId])
+}
+
+// -------------------------------------------------------------------------
+// Obstáculos / solicitudes de apoyo
+// -------------------------------------------------------------------------
+
+model Obstacle {
+  id                 String           @id @default(cuid())
+  projectId          String
+  dailyReportId      String?
+  technicianId       String
+  type               String
+  description        String
+  priority           ObstaclePriority @default(MEDIUM)
+  relatedArea        String?
+  status             ObstacleStatus   @default(OPEN)
+  resolvedById       String?
+  resolvedAt         DateTime?
+  resolutionComment  String?
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  project     Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  dailyReport DailyReport? @relation(fields: [dailyReportId], references: [id])
+  technician  User         @relation("ObstacleTechnician", fields: [technicianId], references: [id])
+  resolvedBy  User?        @relation("ObstacleResolvedBy", fields: [resolvedById], references: [id])
+
+  @@index([projectId, status])
+}
+
+// -------------------------------------------------------------------------
+// Documentos y planos
+// -------------------------------------------------------------------------
+
+model Document {
+  id                String       @id @default(cuid())
+  projectId         String
+  type              DocumentType
+  name              String
+  description       String?
+  uploadedById      String
+  currentVersionId  String?      @unique
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+  deletedAt         DateTime?
+
+  project        Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  uploadedBy     User              @relation(fields: [uploadedById], references: [id])
+  versions       DocumentVersion[] @relation("DocumentVersions")
+  currentVersion DocumentVersion?  @relation("CurrentVersion", fields: [currentVersionId], references: [id])
+
+  @@index([projectId, type])
+}
+
+model DocumentVersion {
+  id           String         @id @default(cuid())
+  documentId   String
+  version      Int
+  filePath     String
+  fileName     String
+  mimeType     String
+  sizeBytes    Int
+  status       DocumentStatus @default(BORRADOR)
+  notes        String?
+  uploadedById String
+  createdAt    DateTime       @default(now())
+
+  document       Document @relation("DocumentVersions", fields: [documentId], references: [id], onDelete: Cascade)
+  uploadedBy     User     @relation(fields: [uploadedById], references: [id])
+  isCurrentOf    Document? @relation("CurrentVersion")
+
+  @@unique([documentId, version])
+  @@index([documentId])
+}
+
+// -------------------------------------------------------------------------
+// Notificaciones
+// -------------------------------------------------------------------------
+
+model Notification {
+  id               String    @id @default(cuid())
+  userId           String?
+  type             String
+  title            String
+  message          String
+  relatedProjectId String?
+  relatedType      String?
+  relatedId        String?
+  read             Boolean   @default(false)
+  createdAt        DateTime  @default(now())
+
+  user           User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  relatedProject Project? @relation(fields: [relatedProjectId], references: [id], onDelete: Cascade)
+
+  @@index([userId, read])
+}
+
+model NotificationLog {
+  id          String              @id @default(cuid())
+  channel     NotificationChannel
+  templateKey String?
+  target      String
+  payload     Json?
+  status      NotificationStatus
+  error       String?
+  createdAt   DateTime            @default(now())
+}
+
+// -------------------------------------------------------------------------
+// Puntuación de técnicos
+// -------------------------------------------------------------------------
+
+model TechnicianScoreEvent {
+  id            String   @id @default(cuid())
+  userId        String
+  projectId     String?
+  dailyReportId String?
+  points        Int
+  reason        String
+  monthKey      String
+  createdAt     DateTime @default(now())
+
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project     Project?     @relation(fields: [projectId], references: [id])
+  dailyReport DailyReport? @relation(fields: [dailyReportId], references: [id])
+
+  @@index([userId, monthKey])
+}
+
+// -------------------------------------------------------------------------
+// Auditoría
+// -------------------------------------------------------------------------
+
+model AuditLog {
+  id           String   @id @default(cuid())
+  userId       String?
+  action       String
+  resourceType String
+  resourceId   String?
+  ipAddress    String?
+  metadata     Json?
+  createdAt    DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([resourceType, resourceId])
+  @@index([createdAt])
+}
+
+// -------------------------------------------------------------------------
+// Configuración del sistema
+// -------------------------------------------------------------------------
+
+model SystemSetting {
+  id           String   @id @default(cuid())
+  key          String   @unique
+  value        Json
+  description  String?
+  updatedById  String?
+  updatedAt    DateTime @updatedAt
+
+  updatedBy User? @relation(fields: [updatedById], references: [id])
+}
+
+model Holiday {
+  id          String   @id @default(cuid())
+  date        DateTime @db.Date
+  description String?
+
+  @@unique([date])
+}
+
+// -------------------------------------------------------------------------
+// Vehículos
+// -------------------------------------------------------------------------
+
+enum VehicleStatus {
+  ACTIVE
+  MAINTENANCE
+  INACTIVE
+}
+
+model Vehicle {
+  id        String        @id @default(cuid())
+  plate     String        @unique
+  brand     String
+  status    VehicleStatus @default(ACTIVE)
+  notes     String?
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+  deletedAt DateTime?
+
+  assignments VehicleAssignment[]
+}
+
+model VehicleAssignment {
+  id             String    @id @default(cuid())
+  vehicleId      String
+  userId         String
+  startDate      DateTime  @default(now())
+  endDate        DateTime?
+  active         Boolean   @default(true)
+  assignedById   String
+  unassignedById String?
+  notes          String?
+  createdAt      DateTime  @default(now())
+
+  vehicle      Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  user         User    @relation("VehicleAssignmentUser", fields: [userId], references: [id])
+  assignedBy   User    @relation("VehicleAssignmentAssignedBy", fields: [assignedById], references: [id])
+  unassignedBy User?   @relation("VehicleAssignmentUnassignedBy", fields: [unassignedById], references: [id])
+
+  @@index([vehicleId, active])
+  @@index([userId, active])
+}

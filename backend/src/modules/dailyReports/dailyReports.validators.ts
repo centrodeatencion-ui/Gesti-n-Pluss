@@ -1,0 +1,44 @@
+import { z } from "zod";
+
+export const obstacleInputSchema = z.object({
+  type: z.string().min(2),
+  description: z.string().min(3),
+  priority: z.enum(["LOW", "MEDIUM", "HIGH", "CRITICAL"]).default("MEDIUM"),
+  relatedArea: z.string().optional(),
+});
+
+export const saveDraftSchema = z.object({
+  reportDate: z.coerce.date().optional(),
+  arrivalAt: z.coerce.date().optional(),
+  workStartAt: z.coerce.date(),
+  workEndAt: z.coerce.date().optional(),
+  departureAt: z.coerce.date().optional(),
+  dailyProgressPercent: z.number().min(0).max(100),
+  accumulatedProgressPercent: z.number().min(0).max(100),
+  activities: z.string().min(3),
+  notes: z.string().optional(),
+  needsSupport: z.boolean().default(false),
+  obstacle: obstacleInputSchema.optional(),
+  nextDayObjective: z.string().optional(),
+  additionalComments: z.string().optional(),
+});
+
+export const submitReportSchema = saveDraftSchema
+  .extend({ workEndAt: z.coerce.date() })
+  .refine((data) => data.workEndAt > data.workStartAt, {
+    message: "La hora de finalización debe ser posterior a la hora de inicio.",
+    path: ["workEndAt"],
+  })
+  .refine((data) => !data.needsSupport || !!data.obstacle, {
+    message: "Debe describir el obstáculo cuando solicita apoyo.",
+    path: ["obstacle"],
+  });
+
+export const requestCorrectionSchema = z.object({
+  comment: z.string().min(3),
+});
+
+export const photoMetaSchema = z.object({
+  category: z.enum(["ANTES", "DURANTE", "DESPUES", "EVIDENCIA", "PROBLEMA", "INSTALACION", "MATERIAL", "OTRO"]).default("OTRO"),
+  description: z.string().optional(),
+});

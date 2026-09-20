@@ -1,0 +1,266 @@
+export type Role = "ADMIN" | "TECHNICIAN" | "MANAGER";
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+  phone?: string | null;
+  dpi?: string | null;
+  role: Role;
+  active?: boolean;
+  mustChangePassword?: boolean;
+  lastLoginAt?: string | null;
+}
+
+export interface Client {
+  id: string;
+  name: string;
+  legalName?: string | null;
+  taxId?: string | null;
+  address?: string | null;
+  notes?: string | null;
+  contacts: ClientContact[];
+  deletedAt?: string | null;
+}
+
+export interface ClientContact {
+  id: string;
+  clientId: string;
+  name: string;
+  position?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  isPrimary: boolean;
+}
+
+export interface ProjectType {
+  id: string;
+  code: string;
+  name: string;
+}
+
+export type ProjectStatus = "DRAFT" | "PLANNED" | "ACTIVE" | "PAUSED" | "ON_HOLD" | "FINISHED" | "CANCELLED";
+export type SemaphoreColor = "GREEN" | "YELLOW" | "RED";
+
+export interface Semaphore {
+  color: SemaphoreColor | null;
+  expectedProgressPercent: number | null;
+  progressGap: number | null;
+  reasons: string[];
+}
+
+export interface ProjectAssignment {
+  id: string;
+  role: "RESPONSIBLE" | "SUPPORT";
+  active: boolean;
+  startDate: string;
+  endDate?: string | null;
+  user: { id: string; name: string; email: string; phone?: string | null; role?: Role };
+}
+
+export interface Project {
+  id: string;
+  code: string;
+  name: string;
+  status: ProjectStatus;
+  accumulatedProgressPercent: string | number;
+  client: Client;
+  projectType: ProjectType;
+  primaryContact?: ClientContact | null;
+  locationAddress?: string | null;
+  locationLat?: number | null;
+  locationLng?: number | null;
+  objective?: string | null;
+  description?: string | null;
+  scope?: string | null;
+  notes?: string | null;
+  estimatedStartDate?: string | null;
+  estimatedEndDate?: string | null;
+  actualStartDate?: string | null;
+  actualEndDate?: string | null;
+  assignments: ProjectAssignment[];
+  financial?: ProjectFinancial | null;
+  semaphore?: Semaphore;
+  deletedAt?: string | null;
+}
+
+export interface ProjectFinancial {
+  quotationNumber?: string | null;
+  quotedAmount?: string | number | null;
+  closedAmount?: string | number | null;
+  advanceReceived?: string | number | null;
+  currency: string;
+  financialStatus?: string | null;
+  notes?: string | null;
+}
+
+export interface Phase {
+  id: string;
+  name: string;
+  description?: string | null;
+  order: number;
+  percent: string | number;
+  status: "PENDING" | "IN_PROGRESS" | "COMPLETED" | "BLOCKED";
+  estimatedDate?: string | null;
+  actualDate?: string | null;
+  observations?: string | null;
+  responsible?: { id: string; name: string } | null;
+}
+
+export interface PhaseTemplate {
+  id: string;
+  name: string;
+  description?: string | null;
+  items: { id: string; name: string; order: number; defaultPercent: string | number }[];
+}
+
+export type ReportStatus = "DRAFT" | "SUBMITTED" | "VALIDATED" | "CLOSED";
+
+export interface DailyReportPhoto {
+  id: string;
+  category: string;
+  description?: string | null;
+  createdAt: string;
+}
+
+export interface DailyReport {
+  id: string;
+  projectId: string;
+  reportDate: string;
+  arrivalAt?: string | null;
+  workStartAt: string;
+  workEndAt?: string | null;
+  departureAt?: string | null;
+  dailyProgressPercent: string | number;
+  accumulatedProgressPercent: string | number;
+  activities: string;
+  notes?: string | null;
+  needsSupport: boolean;
+  nextDayObjective?: string | null;
+  additionalComments?: string | null;
+  status: ReportStatus;
+  correctionRequested?: boolean;
+  correctionComment?: string | null;
+  technician: { id: string; name: string; email: string };
+  validatedBy?: { id: string; name: string } | null;
+  photos: DailyReportPhoto[];
+  obstacles: Obstacle[];
+}
+
+export type ObstacleStatus = "OPEN" | "IN_PROGRESS" | "RESOLVED" | "CLOSED";
+export type ObstaclePriority = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+
+export interface Obstacle {
+  id: string;
+  projectId?: string;
+  type: string;
+  description: string;
+  priority: ObstaclePriority;
+  relatedArea?: string | null;
+  status: ObstacleStatus;
+  resolutionComment?: string | null;
+  createdAt: string;
+  technician?: { name: string };
+  project?: { id: string; name: string; code: string };
+}
+
+export interface DocumentVersion {
+  id: string;
+  version: number;
+  fileName: string;
+  status: "BORRADOR" | "EN_REVISION" | "APROBADO" | "OBSOLETO";
+  createdAt: string;
+}
+
+export interface ProjectDocument {
+  id: string;
+  type: string;
+  name: string;
+  description?: string | null;
+  versions: DocumentVersion[];
+  currentVersion?: DocumentVersion | null;
+  uploadedBy: { name: string };
+}
+
+export interface DashboardSummary {
+  totalProjects: number;
+  activeProjects: number;
+  pausedProjects: number;
+  finishedProjects: number;
+  cancelledProjects: number;
+  criticalProjects: number;
+  warningProjects: number;
+  openSupportRequests: number;
+  averageProgress: number;
+  activeTechnicians: number;
+  pendingReportsToday: number;
+}
+
+export interface NotificationItem {
+  id: string;
+  type: string;
+  title: string;
+  message: string;
+  read: boolean;
+  createdAt: string;
+  relatedProjectId?: string | null;
+}
+
+export interface RankingEntry {
+  rank: number;
+  userId: string;
+  name: string;
+  points: number;
+}
+
+export type VehicleStatus = "ACTIVE" | "MAINTENANCE" | "INACTIVE";
+
+export interface VehicleAssignmentInfo {
+  id: string;
+  startDate: string;
+  endDate?: string | null;
+  active: boolean;
+  notes?: string | null;
+  user: { id: string; name: string; phone?: string | null };
+}
+
+export interface Vehicle {
+  id: string;
+  plate: string;
+  brand: string;
+  status: VehicleStatus;
+  notes?: string | null;
+  assignments: VehicleAssignmentInfo[];
+  deletedAt?: string | null;
+}
+
+export interface VehicleSummary {
+  total: number;
+  activeCount: number;
+  assigned: number;
+  available: number;
+  maintenance: number;
+  inactive: number;
+  needsRentalAlert: boolean;
+}
+
+export interface DashboardAnalytics {
+  projectsByStatus: { status: string; count: number }[];
+  semaphoreDistribution: { color: "GREEN" | "YELLOW" | "RED"; label: string; count: number }[];
+  progressByType: { type: string; avgProgress: number; count: number }[];
+  reportsTimeline: { date: string; count: number }[];
+  technicianPerformance: {
+    technicianId: string;
+    name: string;
+    reportsCount: number;
+    avgDailyProgress: number;
+    onTimeRate: number;
+    totalPoints: number;
+    monthPoints: number;
+  }[];
+  vehicleUtilization: {
+    byStatus: { status: string; label: string; count: number }[];
+    assigned: number;
+    available: number;
+  };
+}

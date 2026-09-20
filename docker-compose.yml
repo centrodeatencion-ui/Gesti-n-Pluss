@@ -1,0 +1,58 @@
+version: "3.9"
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-plustrack}
+      POSTGRES_USER: ${POSTGRES_USER:-plustrack}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Debe definir POSTGRES_PASSWORD en .env}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-plustrack}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks: [internal]
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-plustrack}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-plustrack}?schema=public
+      STORAGE_ROOT: /data/storage
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - storage_data:/data/storage
+    command: sh -c "npx prisma migrate deploy && node dist/index.js"
+    networks: [internal]
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "8080:80"
+    networks: [internal]
+
+  # cloudflared:
+  #   image: cloudflare/cloudflared:latest
+  #   restart: unless-stopped
+  #   command: tunnel run
+  #   environment:
+  #     TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN}
+  #   depends_on: [frontend]
+  #   networks: [internal]
+
+networks:
+  internal:
+
+volumes:
+  db_data:
+  storage_data:
