@@ -71,5 +71,35 @@ export async function unarchiveClient(id: string) {
 
 export async function addContact(clientId: string, input: ContactInput) {
   await getClient(clientId);
-  return prisma.clientContact.create({ data: { clientId, ...input, email: input.email || null } });
+  return prisma.$transaction(async (tx) => {
+    // Solo un contacto principal por cliente.
+    if (input.isPrimary) await tx.clientContact.updateMany({ where: { clientId }, data: { isPrimary: false } });
+    return tx.clientContact.create({ data: { clientId, ...input, email: input.email || null } });
+  });
+}
+
+async function getContact(clientId: string, contactId: string) {
+  const contact = await prisma.clientContact.findUnique({ where: { id: contactId } });
+  if (!contact || contact.clientId !== clientId) throw HttpError.notFound("Contacto no encontrado.");
+  return contact;
+}
+
+export async function updateContact(clientId: string, contactId: string, input: Partial<ContactInput>) {
+  await getContact(clientId, contactId);
+  return prisma.$transaction(async (tx) => {
+    if (input.isPrimary) await tx.clientContact.updateMany({ where: { clientId, id: { not: contactId } }, data: { isPrimary: false } });
+    return tx.clientContact.update({
+      where: { id: contactId },
+      data: { ...input, ...(input.email !== undefined ? { email: input.email || null } : {}) },
+    });
+  });
+}
+
+/** Si el contacto es el de algún proyecto, se suelta esa referencia (el proyecto queda sin contacto). */
+export async function deleteContact(clientId: string, contactId: string) {
+  await getContact(clientId, contactId);
+  await prisma.$transaction([
+    prisma.project.updateMany({ where: { primaryContactId: contactId }, data: { primaryContactId: null } }),
+    prisma.clientContact.delete({ where: { id: contactId } }),
+  ]);
 }

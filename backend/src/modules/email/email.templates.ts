@@ -65,14 +65,14 @@ export function dailyAdminAlertEmail(params: {
   missingReports: { projectId: string; projectName: string; projectCode: string; technicianName: string }[];
   redProjects: { projectId: string; projectName: string; projectCode: string; reasons: string[] }[];
 }): { subject: string; html: string } {
-  const parts: string[] = [`<p>Hola ${params.recipientName},</p>`, `<p>Este es el resumen de alertas del día:</p>`];
+  const parts: string[] = [`<p>Hola ${esc(params.recipientName)},</p>`, `<p>Este es el resumen de alertas del día:</p>`];
 
   if (params.redProjects.length) {
     parts.push(`<h3 style="color:#b91c1c;font-size:14px;margin:18px 0 8px;">🔴 Proyectos en estado crítico (${params.redProjects.length})</h3>`);
     parts.push(`<ul style="padding-left:18px;margin:0;">`);
     for (const p of params.redProjects) {
       parts.push(
-        `<li style="margin-bottom:10px;"><a href="${projectLink(p.projectId)}" style="color:${BRAND_GREEN};font-weight:600;text-decoration:none;">${p.projectName}</a> (${p.projectCode})<br/><span style="color:#64748b;font-size:12px;">${p.reasons.join(" ")}</span></li>`
+        `<li style="margin-bottom:10px;"><a href="${projectLink(p.projectId)}" style="color:${BRAND_GREEN};font-weight:600;text-decoration:none;">${esc(p.projectName)}</a> (${esc(p.projectCode)})<br/><span style="color:#64748b;font-size:12px;">${esc(p.reasons.join(" "))}</span></li>`
       );
     }
     parts.push(`</ul>`);
@@ -83,7 +83,7 @@ export function dailyAdminAlertEmail(params: {
     parts.push(`<ul style="padding-left:18px;margin:0;">`);
     for (const m of params.missingReports) {
       parts.push(
-        `<li style="margin-bottom:6px;"><a href="${projectLink(m.projectId)}" style="color:${BRAND_GREEN};font-weight:600;text-decoration:none;">${m.projectName}</a> (${m.projectCode}) — técnico responsable: ${m.technicianName}</li>`
+        `<li style="margin-bottom:6px;"><a href="${projectLink(m.projectId)}" style="color:${BRAND_GREEN};font-weight:600;text-decoration:none;">${esc(m.projectName)}</a> (${esc(m.projectCode)}) — técnico responsable: ${esc(m.technicianName)}</li>`
       );
     }
     parts.push(`</ul>`);
@@ -103,8 +103,8 @@ export function technicianReminderEmail(params: { technicianName: string; projec
   html: string;
 } {
   const body = `
-    <p>Hola ${params.technicianName},</p>
-    <p>Notamos que aún no has enviado tu reporte de avance de hoy para el proyecto <b>${params.projectName}</b> (${params.projectCode}).</p>
+    <p>Hola ${esc(params.technicianName)},</p>
+    <p>Notamos que aún no has enviado tu reporte de avance de hoy para el proyecto <b>${esc(params.projectName)}</b> (${esc(params.projectCode)}).</p>
     <p>Recuerda registrar tu avance del día antes de finalizar la jornada: horario efectivo de trabajo, actividades realizadas, avance y objetivo para mañana.</p>
   `;
   return {
@@ -113,18 +113,18 @@ export function technicianReminderEmail(params: { technicianName: string; projec
   };
 }
 
-export function passwordResetEmail(params: { name: string; tempPassword: string }): { subject: string; html: string } {
+const ROLE_LABELS: Record<string, string> = { ADMIN: "Administrador", MANAGER: "Gerencial", TECHNICIAN: "Técnico" };
+
+export function welcomeEmail(params: { name: string; email: string; role: string }): { subject: string; html: string } {
   const body = `
-    <p>Hola ${params.name},</p>
-    <p>Recibimos una solicitud para restablecer tu contraseña de ${env.appName}.</p>
-    <p>Tu contraseña temporal es:</p>
-    <p style="font-size:20px;font-weight:700;letter-spacing:1px;background:#f1f5f9;padding:10px 16px;border-radius:8px;display:inline-block;">${params.tempPassword}</p>
-    <p>Al iniciar sesión con esta contraseña temporal, el sistema te pedirá crear una nueva contraseña de inmediato.</p>
-    <p style="color:#64748b;font-size:12px;">Si tú no solicitaste este cambio, contacta a tu administrador de inmediato.</p>
+    <p>Hola ${esc(params.name)},</p>
+    <p>Se creó tu acceso a ${env.appName} con el rol <b>${ROLE_LABELS[params.role] ?? esc(params.role)}</b>.</p>
+    <p>Para ingresar abre el enlace de abajo y escribe tu correo <b>${esc(params.email)}</b>. Recibirás un código de verificación
+    en ese mismo correo; no necesitas contraseña.</p>
   `;
   return {
-    subject: `Restablecimiento de contraseña — ${env.appName}`,
-    html: shell("Restablecer contraseña", body, { text: "Iniciar sesión", url: `${env.appUrl}/login` }),
+    subject: `Acceso a ${env.appName}`,
+    html: shell("Acceso a la plataforma", body, { text: "Ingresar", url: env.appUrl }),
   };
 }
 
@@ -136,8 +136,8 @@ export function clientReportEmail(params: {
   summaryText: string;
 }): { subject: string; html: string } {
   const body = `
-    <p>Estimado(a) ${params.contactName},</p>
-    <p>Adjunto encontrará el reporte de avance del proyecto <b>${params.projectName}</b> correspondiente a: <b>${params.periodLabel}</b>.</p>
+    <p>Estimado(a) ${esc(params.contactName)},</p>
+    <p>Adjunto encontrará el reporte de avance del proyecto <b>${esc(params.projectName)}</b> correspondiente a: <b>${esc(params.periodLabel)}</b>.</p>
     <div style="background:#f8fafc;border-left:4px solid ${BRAND_GREEN};padding:14px 16px;margin:16px 0;white-space:pre-wrap;font-size:13px;color:#1f2937;">${escapeHtml(
       params.summaryText
     )}</div>
@@ -151,5 +151,10 @@ export function clientReportEmail(params: {
 }
 
 function escapeHtml(text: string): string {
-  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br/>");
+  return esc(text).replace(/\n/g, "<br/>");
+}
+
+/** Escapa texto ingresado por usuarios (nombres, proyectos, motivos) antes de insertarlo en HTML. */
+function esc(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }

@@ -1,17 +1,20 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ClientsApi } from "../../api/resources";
+import { ClientsApi, ClientLogoApi, ClientContactsApi } from "../../api/resources";
+import { useAuth } from "../../auth/AuthContext";
 import { apiErrorMessage } from "../../api/client";
 import type { Client } from "../../api/types";
 
 export function ClientsPanel() {
   const qc = useQueryClient();
+  const { user } = useAuth();
+  // El logo lo pueden cambiar administración y gerencia (los que crean los informes).
+  const isAdmin = user?.role === "ADMIN" || user?.role === "MANAGER";
   const [showArchived, setShowArchived] = useState(false);
   const { data: clients } = useQuery({ queryKey: ["clients", showArchived], queryFn: () => ClientsApi.list(undefined, showArchived) });
   const [form, setForm] = useState({ name: "", legalName: "", taxId: "" });
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState({ name: "", legalName: "", taxId: "", address: "", notes: "" });
-  const [contactForm, setContactForm] = useState({ name: "", position: "", phone: "", email: "", isPrimary: false });
   const [error, setError] = useState<string | null>(null);
 
   async function create() {
@@ -24,7 +27,6 @@ export function ClientsPanel() {
   function toggleExpand(c: Client) {
     setExpandedId((prev) => (prev === c.id ? null : c.id));
     setEditForm({ name: c.name, legalName: c.legalName ?? "", taxId: c.taxId ?? "", address: c.address ?? "", notes: c.notes ?? "" });
-    setContactForm({ name: "", position: "", phone: "", email: "", isPrimary: false });
     setError(null);
   }
 
@@ -38,19 +40,21 @@ export function ClientsPanel() {
     }
   }
 
-  async function addContact(clientId: string) {
+  async function uploadLogo(clientId: string, file?: File) {
+    if (!file) return;
     setError(null);
-    if (!contactForm.name) {
-      setError("El nombre del contacto es obligatorio.");
-      return;
-    }
     try {
-      await ClientsApi.addContact(clientId, contactForm);
-      setContactForm({ name: "", position: "", phone: "", email: "", isPrimary: false });
+      await ClientLogoApi.upload(clientId, file);
       qc.invalidateQueries({ queryKey: ["clients"] });
     } catch (err) {
       setError(apiErrorMessage(err));
     }
+  }
+
+  async function removeLogo(clientId: string) {
+    if (!confirm("¿Quitar el logo de este cliente?")) return;
+    await ClientLogoApi.remove(clientId);
+    qc.invalidateQueries({ queryKey: ["clients"] });
   }
 
   async function archive(clientId: string) {
@@ -89,11 +93,14 @@ export function ClientsPanel() {
           return (
             <div key={c.id} className={`card ${isArchived ? "opacity-60" : ""}`}>
               <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="font-medium text-slate-800">
-                    {c.name} {isArchived && <span className="ml-1 rounded-full bg-slate-200 px-2 py-0.5 text-[10px] text-slate-600">Archivado</span>}
+                <div className="flex items-center gap-3">
+                  {ClientLogoApi.url(c) && <img src={ClientLogoApi.url(c)!} alt="" className="h-10 w-16 rounded border bg-white object-contain p-0.5" />}
+                  <div>
+                    <div className="font-medium text-slate-800">
+                      {c.name} {isArchived && <span className="ml-1 rounded-full bg-slate-200 px-2 py-0.5 text-[10px] text-slate-600">Archivado</span>}
+                    </div>
+                    <div className="text-xs text-slate-400">{c.legalName}</div>
                   </div>
-                  <div className="text-xs text-slate-400">{c.legalName}</div>
                 </div>
                 <div className="flex flex-col items-end gap-1 whitespace-nowrap text-right">
                   {!isArchived && (
@@ -142,22 +149,30 @@ export function ClientsPanel() {
                     </button>
                   </div>
 
-                  <div>
-                    <h4 className="mb-2 text-xs font-semibold uppercase text-slate-500">Agregar contacto</h4>
-                    <div className="grid gap-2 sm:grid-cols-2">
-                      <input className="input" placeholder="Nombre del contacto" value={contactForm.name} onChange={(e) => setContactForm((s) => ({ ...s, name: e.target.value }))} />
-                      <input className="input" placeholder="Cargo" value={contactForm.position} onChange={(e) => setContactForm((s) => ({ ...s, position: e.target.value }))} />
-                      <input className="input" placeholder="Teléfono" value={contactForm.phone} onChange={(e) => setContactForm((s) => ({ ...s, phone: e.target.value }))} />
-                      <input className="input" placeholder="Correo electrónico" value={contactForm.email} onChange={(e) => setContactForm((s) => ({ ...s, email: e.target.value }))} />
+                  {isAdmin && (
+                    <div>
+                      <h4 className="mb-2 text-xs font-semibold uppercase text-slate-500">Logo (portada de los informes)</h4>
+                      <div className="flex flex-wrap items-center gap-3">
+                        {ClientLogoApi.url(c) ? (
+                          <img src={ClientLogoApi.url(c)!} alt={`Logo de ${c.name}`} className="h-16 max-w-[200px] rounded border bg-white object-contain p-1" />
+                        ) : (
+                          <span className="text-xs text-slate-400">Sin logo: la portada mostrará el nombre del cliente.</span>
+                        )}
+                        <label className="btn-secondary cursor-pointer">
+                          {c.logoPath ? "Cambiar logo" : "Subir logo"}
+                          <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" className="hidden" onChange={(e) => uploadLogo(c.id, e.target.files?.[0])} />
+                        </label>
+                        {c.logoPath && (
+                          <button className="text-xs text-red-600 hover:underline" onClick={() => removeLogo(c.id)}>
+                            Quitar logo
+                          </button>
+                        )}
+                      </div>
+                      <p className="mt-1 text-[11px] text-slate-400">Recomendado: PNG con fondo transparente, horizontal.</p>
                     </div>
-                    <label className="mt-2 flex items-center gap-2 text-xs text-slate-600">
-                      <input type="checkbox" checked={contactForm.isPrimary} onChange={(e) => setContactForm((s) => ({ ...s, isPrimary: e.target.checked }))} />
-                      Marcar como contacto principal
-                    </label>
-                    <button className="btn-secondary mt-2" onClick={() => addContact(c.id)}>
-                      + Agregar contacto
-                    </button>
-                  </div>
+                  )}
+
+                  <ContactsEditor client={c} onChanged={() => qc.invalidateQueries({ queryKey: ["clients"] })} />
 
                   {error && <p className="text-xs text-red-600">{error}</p>}
                 </div>
@@ -166,6 +181,165 @@ export function ClientsPanel() {
           );
         })}
         {clients?.length === 0 && <p className="text-slate-400">No hay clientes para mostrar.</p>}
+      </div>
+    </div>
+  );
+}
+
+type ContactRow = { name: string; position: string; phone: string; email: string; isPrimary: boolean };
+const emptyRow = (): ContactRow => ({ name: "", position: "", phone: "", email: "", isPrimary: false });
+
+/**
+ * Contactos del cliente: editar, eliminar y marcar principal los existentes, y agregar VARIOS nuevos
+ * de una vez (filas). El principal es quien firma "Recibido por" en los informes.
+ */
+function ContactsEditor({ client, onChanged }: { client: Client; onChanged: () => void }) {
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [edit, setEdit] = useState<ContactRow>(emptyRow());
+  const [rows, setRows] = useState<ContactRow[]>([emptyRow()]);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function run(action: () => Promise<unknown>) {
+    setError(null);
+    setBusy(true);
+    try {
+      await action();
+      onChanged();
+      return true;
+    } catch (err) {
+      setError(apiErrorMessage(err));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveNew() {
+    const valid = rows.filter((r) => r.name.trim());
+    if (!valid.length) return setError("Escriba al menos el nombre de un contacto.");
+    if (valid.some((r) => r.name.trim().length < 2)) return setError("Cada nombre debe tener al menos 2 letras.");
+    const ok = await run(async () => {
+      for (const r of valid) {
+        await ClientsApi.addContact(client.id, {
+          name: r.name.trim(),
+          position: r.position.trim() || undefined,
+          phone: r.phone.trim() || undefined,
+          email: r.email.trim() || undefined,
+          isPrimary: r.isPrimary || (client.contacts.length === 0 && r === valid[0]),
+        });
+      }
+    });
+    if (ok) setRows([emptyRow()]);
+  }
+
+  const setRow = (i: number, patch: Partial<ContactRow>) =>
+    setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : patch.isPrimary ? { ...r, isPrimary: false } : r)));
+
+  return (
+    <div className="space-y-3">
+      <div>
+        <h4 className="mb-2 text-xs font-semibold uppercase text-slate-500">Contactos ({client.contacts.length})</h4>
+        <div className="divide-y rounded-lg border">
+          {client.contacts.map((ct) =>
+            editingId === ct.id ? (
+              <div key={ct.id} className="space-y-2 p-2">
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <input className="input" placeholder="Nombre" value={edit.name} onChange={(e) => setEdit((s) => ({ ...s, name: e.target.value }))} />
+                  <input className="input" placeholder="Cargo" value={edit.position} onChange={(e) => setEdit((s) => ({ ...s, position: e.target.value }))} />
+                  <input className="input" placeholder="Teléfono" value={edit.phone} onChange={(e) => setEdit((s) => ({ ...s, phone: e.target.value }))} />
+                  <input className="input" placeholder="Correo" value={edit.email} onChange={(e) => setEdit((s) => ({ ...s, email: e.target.value }))} />
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    className="btn-primary px-3 py-1 text-xs"
+                    disabled={busy}
+                    onClick={async () => {
+                      const ok = await run(() =>
+                        ClientContactsApi.update(client.id, ct.id, { name: edit.name.trim(), position: edit.position.trim(), phone: edit.phone.trim(), email: edit.email.trim() })
+                      );
+                      if (ok) setEditingId(null);
+                    }}
+                  >
+                    Guardar
+                  </button>
+                  <button className="btn-secondary px-3 py-1 text-xs" onClick={() => setEditingId(null)}>
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div key={ct.id} className="flex flex-wrap items-center justify-between gap-2 px-2 py-1.5 text-sm">
+                <div>
+                  <span className="font-medium text-slate-800">{ct.name}</span>
+                  {ct.position && <span className="text-slate-500"> · {ct.position}</span>}
+                  {ct.isPrimary && <span className="ml-1 rounded-full bg-brand-100 px-1.5 py-0.5 text-[10px] text-brand-700">Principal</span>}
+                  <div className="text-xs text-slate-500">{[ct.phone, ct.email].filter(Boolean).join(" · ") || "Sin teléfono ni correo"}</div>
+                </div>
+                <div className="flex gap-2 text-xs">
+                  {!ct.isPrimary && (
+                    <button className="text-brand-600 hover:underline" disabled={busy} onClick={() => run(() => ClientContactsApi.update(client.id, ct.id, { isPrimary: true }))}>
+                      Hacer principal
+                    </button>
+                  )}
+                  <button
+                    className="text-slate-600 hover:underline"
+                    onClick={() => {
+                      setEditingId(ct.id);
+                      setEdit({ name: ct.name, position: ct.position ?? "", phone: ct.phone ?? "", email: ct.email ?? "", isPrimary: ct.isPrimary });
+                    }}
+                  >
+                    Editar
+                  </button>
+                  <button
+                    className="text-red-600 hover:underline"
+                    disabled={busy}
+                    onClick={() => confirm(`¿Eliminar el contacto ${ct.name}?`) && run(() => ClientContactsApi.remove(client.id, ct.id))}
+                  >
+                    Eliminar
+                  </button>
+                </div>
+              </div>
+            )
+          )}
+          {client.contacts.length === 0 && <p className="px-2 py-2 text-xs text-slate-400">Sin contactos.</p>}
+        </div>
+      </div>
+
+      <div>
+        <h4 className="mb-2 text-xs font-semibold uppercase text-slate-500">Agregar contactos</h4>
+        <div className="space-y-2">
+          {rows.map((r, i) => (
+            <div key={i} className="rounded-lg border border-dashed p-2">
+              <div className="grid gap-2 sm:grid-cols-2">
+                <input className="input" placeholder="Nombre del contacto" value={r.name} onChange={(e) => setRow(i, { name: e.target.value })} />
+                <input className="input" placeholder="Cargo (p. ej. Infraestructura)" value={r.position} onChange={(e) => setRow(i, { position: e.target.value })} />
+                <input className="input" placeholder="Teléfono" value={r.phone} onChange={(e) => setRow(i, { phone: e.target.value })} />
+                <input className="input" placeholder="Correo electrónico" value={r.email} onChange={(e) => setRow(i, { email: e.target.value })} />
+              </div>
+              <div className="mt-1 flex items-center justify-between text-xs text-slate-600">
+                <label className="flex items-center gap-2">
+                  <input type="radio" name={`primary-${client.id}`} checked={r.isPrimary} onChange={() => setRow(i, { isPrimary: true })} />
+                  Contacto principal (firma de recibido en los informes)
+                </label>
+                {rows.length > 1 && (
+                  <button className="text-red-600" onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}>
+                    Quitar fila
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <button className="btn-secondary" onClick={() => setRows((rs) => [...rs, emptyRow()])}>
+            + Otra fila
+          </button>
+          <button className="btn-primary" disabled={busy} onClick={saveNew}>
+            Guardar {rows.filter((r) => r.name.trim()).length || ""} contacto(s)
+          </button>
+        </div>
+        {error && <p className="mt-1 text-xs text-red-600">{error}</p>}
       </div>
     </div>
   );

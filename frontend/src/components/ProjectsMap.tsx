@@ -57,6 +57,11 @@ export function ProjectsMap({ projects }: { projects: Project[] }) {
     mapRef.current = map;
     map.addControl(new maplibregl.NavigationControl(), "top-right");
 
+    // El contenedor vive dentro de una pestaña que se monta bajo demanda; su tamaño
+    // final a veces se asienta un instante despues de crear el mapa, dejando el canvas
+    // desincronizado. Forzamos un resize en el siguiente frame para evitar un mapa en blanco.
+    requestAnimationFrame(() => map.resize());
+
     map.on("load", () => {
       map.addSource("projects", {
         type: "geojson",
@@ -116,6 +121,7 @@ export function ProjectsMap({ projects }: { projects: Project[] }) {
       });
 
       // Ajustar el zoom para que quepan todos los proyectos, sin importar qué tan lejos estén.
+      map.resize();
       const features = toGeoJson(projects).features;
       if (features.length > 0) {
         const bounds = new maplibregl.LngLatBounds();

@@ -1,6 +1,4 @@
 import { prisma } from "../../lib/prisma";
-import { env } from "../../config/env";
-import { hashPassword } from "../../utils/password";
 import { HttpError } from "../../utils/httpError";
 import { PENDING_EMAIL_DOMAIN } from "./users.validators";
 
@@ -12,10 +10,13 @@ const USER_SELECT = {
   dpi: true,
   role: true,
   active: true,
-  mustChangePassword: true,
   lastLoginAt: true,
   createdAt: true,
 } as const;
+
+// El acceso se autentica con Cloudflare Access (por correo); la columna passwordHash se
+// conserva en el esquema pero ya no se usa, por eso se guarda vacía.
+const NO_PASSWORD = "";
 
 export function isPendingEmail(email: string): boolean {
   return email.toLowerCase().endsWith(`@${PENDING_EMAIL_DOMAIN}`);
@@ -61,9 +62,6 @@ export async function createUser(input: {
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) throw HttpError.conflict("Ya existe un usuario con ese correo electrónico.");
 
-  const tempPassword = env.defaultTempPassword || "Cambiar123";
-  const passwordHash = await hashPassword(tempPassword);
-
   const user = await prisma.user.create({
     data: {
       email,
@@ -71,21 +69,30 @@ export async function createUser(input: {
       phone: input.phone,
       dpi: input.dpi,
       role: input.role,
-      passwordHash,
-      mustChangePassword: true,
+      passwordHash: NO_PASSWORD,
+      mustChangePassword: false,
     },
     select: USER_SELECT,
   });
 
-  return { user, temporaryPassword: tempPassword, emailIsPending: isPendingEmail(email) };
+  return { user, emailIsPending: isPendingEmail(email) };
 }
 
 export async function updateUser(
   id: string,
-  input: Partial<{ name: string; email: string; phone: string; dpi: string; role: "ADMIN" | "TECHNICIAN" | "MANAGER"; active: boolean }>
+  input: Partial<{ name: string; email: string; phone: string; dpi: string; role: "ADMIN" | "TECHNICIAN" | "MANAGER"; active: boolean }>,
+  actingUserId: string
 ) {
   const user = await prisma.user.findUnique({ where: { id } });
   if (!user || user.deletedAt) throw HttpError.notFound("Usuario no encontrado.");
+
+  // Evita que un administrador se deje a sí mismo (o al sistema) sin acceso administrativo.
+  const losesAdmin = user.role === "ADMIN" && ((input.role && input.role !== "ADMIN") || input.active === false);
+  if (losesAdmin) {
+    if (id === actingUserId) throw HttpError.badRequest("No puede quitarse a sí mismo el rol de administrador ni desactivar su propia cuenta.");
+    const otherActiveAdmins = await prisma.user.count({ where: { role: "ADMIN", active: true, deletedAt: null, id: { not: id } } });
+    if (otherActiveAdmins === 0) throw HttpError.badRequest("Debe quedar al menos un administrador activo.");
+  }
 
   if (input.email) {
     const existing = await prisma.user.findUnique({ where: { email: input.email.toLowerCase() } });
@@ -101,17 +108,4 @@ export async function updateUser(
     data: { ...input, email: input.email?.toLowerCase() },
     select: USER_SELECT,
   });
-}
-
-export async function resetPassword(id: string) {
-  const user = await prisma.user.findUnique({ where: { id } });
-  if (!user || user.deletedAt) throw HttpError.notFound("Usuario no encontrado.");
-
-  const tempPassword = env.defaultTempPassword || "Cambiar123";
-  const passwordHash = await hashPassword(tempPassword);
-
-  await prisma.user.update({ where: { id }, data: { passwordHash, mustChangePassword: true } });
-  await prisma.refreshToken.updateMany({ where: { userId: id }, data: { revoked: true } });
-
-  return { temporaryPassword: tempPassword };
 }

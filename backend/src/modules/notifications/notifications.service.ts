@@ -11,22 +11,35 @@ export type NotificationEvent =
   | { key: "PHASE_COMPLETED"; projectName: string; projectId: string; phaseName: string }
   | { key: "ASSIGNMENT_CHANGED"; projectName: string; projectId: string; technicianName: string; role: string; action: "ASIGNADO" | "DESASIGNADO" };
 
-function renderTelegramText(event: NotificationEvent): string {
+type Format = { b: (s: string) => string; t: (s: string) => string };
+
+// Telegram (parse_mode HTML) rechaza el mensaje completo si el texto libre trae "<" o "&" sin escapar.
+const TELEGRAM_FORMAT: Format = {
+  b: (s) => `<b>${escapeTelegramHtml(s)}</b>`,
+  t: escapeTelegramHtml,
+};
+const PLAIN_FORMAT: Format = { b: (s) => s, t: (s) => s };
+
+function escapeTelegramHtml(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function renderText(event: NotificationEvent, { b, t }: Format): string {
   switch (event.key) {
     case "REPORT_SUBMITTED":
-      return `✅ <b>${event.technicianName}</b> envió el reporte diario de <b>${event.projectName}</b> (avance acumulado ${event.progress}%).`;
+      return `✅ ${b(event.technicianName)} envió el reporte diario de ${b(event.projectName)} (avance acumulado ${event.progress}%).`;
     case "SUPPORT_REQUESTED":
-      return `🚨 Solicitud de apoyo en <b>${event.projectName}</b>\nTécnico: ${event.technicianName}\nPrioridad: ${event.priority}\n${event.description}`;
+      return `🚨 Solicitud de apoyo en ${b(event.projectName)}\nTécnico: ${t(event.technicianName)}\nPrioridad: ${t(event.priority)}\n${t(event.description)}`;
     case "PROJECT_MISSING_REPORT":
-      return `⚠️ <b>${event.projectName}</b> no tiene reporte del técnico ${event.technicianName} correspondiente al día de hoy.`;
+      return `⚠️ ${b(event.projectName)} no tiene reporte del técnico ${t(event.technicianName)} correspondiente al día de hoy.`;
     case "PROJECT_PAUSED":
-      return `⏸️ Proyecto <b>${event.projectName}</b> fue pausado. Motivo: ${event.reason}`;
+      return `⏸️ Proyecto ${b(event.projectName)} fue pausado. Motivo: ${t(event.reason)}`;
     case "PROJECT_RESUMED":
-      return `▶️ Proyecto <b>${event.projectName}</b> fue reactivado.`;
+      return `▶️ Proyecto ${b(event.projectName)} fue reactivado.`;
     case "PHASE_COMPLETED":
-      return `🏁 Fase "${event.phaseName}" completada en <b>${event.projectName}</b>.`;
+      return `🏁 Fase "${t(event.phaseName)}" completada en ${b(event.projectName)}.`;
     case "ASSIGNMENT_CHANGED":
-      return `👷 ${event.technicianName} fue ${event.action} como técnico ${event.role === "RESPONSIBLE" ? "responsable" : "de apoyo"} en <b>${event.projectName}</b>.`;
+      return `👷 ${t(event.technicianName)} fue ${event.action} como técnico ${event.role === "RESPONSIBLE" ? "responsable" : "de apoyo"} en ${b(event.projectName)}.`;
   }
 }
 
@@ -36,22 +49,22 @@ function renderTelegramText(event: NotificationEvent): string {
  * puntualmente desde los módulos que lo requieren (ver email.service).
  */
 export async function dispatchEvent(event: NotificationEvent) {
-  const text = renderTelegramText(event);
-  await sendTelegramMessage(text);
+  await sendTelegramMessage(renderText(event, TELEGRAM_FORMAT));
 
   const staff = await prisma.user.findMany({
-    where: { role: { in: ["ADMIN", "MANAGER"] }, active: true },
+    where: { role: { in: ["ADMIN", "MANAGER"] }, active: true, deletedAt: null },
     select: { id: true },
   });
 
   const relatedProjectId = "projectId" in event ? event.projectId : undefined;
+  const message = renderText(event, PLAIN_FORMAT);
 
   await prisma.notification.createMany({
     data: staff.map((u) => ({
       userId: u.id,
       type: event.key,
       title: titleFor(event.key),
-      message: text.replace(/<[^>]+>/g, ""),
+      message,
       relatedProjectId,
     })),
   });

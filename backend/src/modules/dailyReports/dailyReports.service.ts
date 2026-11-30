@@ -6,9 +6,12 @@ import { HttpError } from "../../utils/httpError";
 import { isCurrentlyAssigned } from "../projects/access";
 import { projectDir, safeFileName, toRelative } from "../../lib/storage";
 import { dispatchEvent } from "../notifications/notifications.service";
-import { computeReportScoreEvents } from "../../utils/scoring";
-import { monthKeyOf } from "../../utils/scoring";
+import { computeReportScoreEvents, monthKeyOf, SCORE_WEIGHTS } from "../../utils/scoring";
 import { toBusinessDate } from "../../utils/businessDate";
+import { absolutePath } from "../../lib/storage";
+import { logger } from "../../lib/logger";
+
+const VALIDATED_REASON = "Reporte validado por administración/gerencia.";
 import type { z } from "zod";
 import type { saveDraftSchema, submitReportSchema, obstacleInputSchema } from "./dailyReports.validators";
 
@@ -58,32 +61,64 @@ async function assertEditableDraft(projectId: string, technicianId: string, repo
   if (report.status !== "DRAFT") throw HttpError.badRequest("El reporte ya fue enviado y no puede modificarse. Solicite una corrección.");
 }
 
+/** ¿Hay reportes enviados de este proyecto con fecha posterior? (entonces este ya no es el "último"). */
+async function hasNewerDeliveredReport(projectId: string, reportDate: Date): Promise<boolean> {
+  const count = await prisma.dailyReport.count({
+    where: { projectId, reportDate: { gt: reportDate }, status: { in: ["SUBMITTED", "VALIDATED", "CLOSED"] } },
+  });
+  return count > 0;
+}
+
+/** Avance acumulado del último reporte enviado ANTES de esa fecha (piso válido para una corrección). */
+async function previousDeliveredProgress(projectId: string, reportDate: Date): Promise<number> {
+  const prev = await prisma.dailyReport.findFirst({
+    where: { projectId, reportDate: { lt: reportDate }, status: { in: ["SUBMITTED", "VALIDATED", "CLOSED"] } },
+    orderBy: { reportDate: "desc" },
+    select: { accumulatedProgressPercent: true },
+  });
+  return Number(prev?.accumulatedProgressPercent ?? 0);
+}
+
 /**
- * @param reportDateOverride Solo para uso interno de `submitReport`: un valor de
- *   `reportDate` ya leído de la base de datos (por lo tanto ya es un marcador de
- *   solo-fecha correcto) que se usa tal cual, sin volver a normalizarlo — nunca
- *   pasar aquí una fecha "fresca" sin normalizar.
+ * @param reportDateOverride Solo para uso interno: un valor de `reportDate` ya leído de la
+ *   base de datos (por lo tanto ya es un marcador de solo-fecha correcto) que se usa tal cual.
  */
 export async function saveDraft(projectId: string, technicianId: string, input: SaveDraftInput, reportDateOverride?: Date) {
-  const assigned = await isCurrentlyAssigned(technicianId, projectId);
-  if (!assigned) throw HttpError.forbidden("No está asignado actualmente a este proyecto.");
-
-  const project = await prisma.project.findUniqueOrThrow({ where: { id: projectId } });
-  if (project.status !== "ACTIVE") {
-    throw HttpError.badRequest("Solo se pueden registrar avances en proyectos activos.");
+  // input.reportDate ya llega como marcador de solo-fecha (ver validador); si falta, es hoy.
+  const reportDate = reportDateOverride ?? input.reportDate ?? toBusinessDate(new Date());
+  if (reportDate.getTime() > toBusinessDate(new Date()).getTime()) {
+    throw HttpError.badRequest("No se puede registrar un reporte con fecha futura.");
   }
-
-  const reportDate = reportDateOverride ?? toBusinessDate(input.reportDate ?? new Date());
 
   const existing = await prisma.dailyReport.findUnique({
     where: { projectId_technicianId_reportDate: { projectId, technicianId, reportDate } },
   });
   if (existing) await assertEditableDraft(projectId, technicianId, existing.id);
 
-  if (Number(input.accumulatedProgressPercent) < Number(project.accumulatedProgressPercent)) {
-    throw HttpError.badRequest(
-      `El avance acumulado (${input.accumulatedProgressPercent}%) no puede ser menor al avance acumulado actual del proyecto (${project.accumulatedProgressPercent}%). Si es una corrección, contacte al administrador.`
-    );
+  const project = await prisma.project.findUniqueOrThrow({ where: { id: projectId } });
+  const isCorrection = !!existing?.correctionRequested;
+
+  if (isCorrection) {
+    // Corrección solicitada por administración: el técnico corrige SU reporte aunque ya no esté
+    // asignado o el proyecto haya cambiado de estado; solo se bloquea si el proyecto fue archivado.
+    if (project.deletedAt) throw HttpError.badRequest("El proyecto fue archivado; ya no admite correcciones.");
+    const floor = await previousDeliveredProgress(projectId, reportDate);
+    if (Number(input.accumulatedProgressPercent) < floor) {
+      throw HttpError.badRequest(
+        `El avance acumulado (${input.accumulatedProgressPercent}%) no puede ser menor al del reporte anterior (${floor}%).`
+      );
+    }
+  } else {
+    const assigned = await isCurrentlyAssigned(technicianId, projectId);
+    if (!assigned) throw HttpError.forbidden("No está asignado actualmente a este proyecto.");
+    if (project.status !== "ACTIVE") {
+      throw HttpError.badRequest("Solo se pueden registrar avances en proyectos activos.");
+    }
+    if (Number(input.accumulatedProgressPercent) < Number(project.accumulatedProgressPercent)) {
+      throw HttpError.badRequest(
+        `El avance acumulado (${input.accumulatedProgressPercent}%) no puede ser menor al avance acumulado actual del proyecto (${project.accumulatedProgressPercent}%). Si es una corrección, contacte al administrador.`
+      );
+    }
   }
 
   const data = {
@@ -109,6 +144,30 @@ export async function saveDraft(projectId: string, technicianId: string, input: 
   });
 }
 
+/** Guarda cambios sobre un borrador concreto (se usa al corregir reportes de días anteriores). */
+export async function updateDraft(projectId: string, technicianId: string, reportId: string, input: SaveDraftInput) {
+  const report = await prisma.dailyReport.findUnique({ where: { id: reportId } });
+  if (!report || report.projectId !== projectId) throw HttpError.notFound("Reporte no encontrado.");
+  await assertEditableDraft(projectId, technicianId, reportId);
+  return saveDraft(projectId, technicianId, input, report.reportDate);
+}
+
+/** Reportes del técnico devueltos para corrección (de cualquier fecha y proyecto). */
+export async function listMyPendingCorrections(technicianId: string) {
+  return prisma.dailyReport.findMany({
+    where: { technicianId, status: "DRAFT", correctionRequested: true, project: { deletedAt: null } },
+    select: {
+      id: true,
+      projectId: true,
+      reportDate: true,
+      correctionComment: true,
+      updatedAt: true,
+      project: { select: { id: true, name: true, code: true } },
+    },
+    orderBy: { reportDate: "asc" },
+  });
+}
+
 export async function submitReport(
   projectId: string,
   technicianId: string,
@@ -125,25 +184,31 @@ export async function submitReport(
   // (existingReport.reportDate ya es un marcador de solo-fecha válido, se pasa sin transformar).
   await saveDraft(projectId, technicianId, input, existingReport.reportDate);
 
-  const workingDayEndHour = 18; // fin de jornada de referencia para "a tiempo"
-  const submittedOnTime = input.workEndAt.getHours() <= workingDayEndHour;
+  // "A tiempo" = enviado el mismo día que reporta (antes se miraba la hora de fin de labores
+  // declarada, lo que permitía enviar días después y recibir puntos de envío puntual).
+  const submittedOnTime = toBusinessDate(new Date()).getTime() === existingReport.reportDate.getTime();
+  // Un reporte devuelto para corrección ya puntuó en su primer envío: reenviarlo no vuelve a sumar puntos.
+  const isResubmission = !!existingReport.submittedAt;
+  // Corregir un reporte viejo no debe pisar el avance del proyecto que ya fijaron reportes posteriores.
+  const newerExists = await hasNewerDeliveredReport(projectId, existingReport.reportDate);
 
   const report = await prisma.$transaction(async (tx) => {
     const updated = await tx.dailyReport.update({
       where: { id: reportId },
-      data: { status: "SUBMITTED", submittedAt: new Date() },
+      // Se conserva la fecha del primer envío (la puntualidad se mide contra ella).
+      data: { status: "SUBMITTED", submittedAt: existingReport.submittedAt ?? new Date() },
       include: REPORT_INCLUDE,
     });
 
     const isResponsible = await tx.projectAssignment.findFirst({
       where: { projectId, userId: technicianId, role: "RESPONSIBLE", active: true },
     });
-    if (isResponsible) {
+    if (isResponsible && !newerExists) {
       await tx.project.update({ where: { id: projectId }, data: { accumulatedProgressPercent: input.accumulatedProgressPercent } });
     }
 
     let obstacle = null;
-    if (input.needsSupport && obstacleInput) {
+    if (input.needsSupport && obstacleInput && updated.obstacles.length === 0) {
       obstacle = await tx.obstacle.create({
         data: {
           projectId,
@@ -157,12 +222,14 @@ export async function submitReport(
       });
     }
 
-    const scoreEvents = computeReportScoreEvents({
-      submittedOnTime,
-      photosCount: updated.photos.length,
-      hasNextDayObjective: !!input.nextDayObjective,
-      obstaclesDocumented: obstacle ? 1 : 0,
-    });
+    const scoreEvents = isResubmission
+      ? []
+      : computeReportScoreEvents({
+          submittedOnTime,
+          photosCount: updated.photos.length,
+          hasNextDayObjective: !!input.nextDayObjective,
+          obstaclesDocumented: obstacle ? 1 : 0,
+        });
     if (scoreEvents.length) {
       await tx.technicianScoreEvent.createMany({
         data: scoreEvents.map((e) => ({
@@ -212,16 +279,20 @@ export async function validateReport(projectId: string, reportId: string, valida
       data: { status: "VALIDATED", validatedById: validatorId, validatedAt: new Date() },
       include: REPORT_INCLUDE,
     });
-    await tx.technicianScoreEvent.create({
-      data: {
-        userId: report.technicianId,
-        projectId,
-        dailyReportId: reportId,
-        points: 5,
-        reason: "Reporte validado por administración/gerencia.",
-        monthKey: monthKeyOf(new Date()),
-      },
-    });
+    // Los puntos por validación se otorgan una sola vez por reporte (aunque se corrija y se vuelva a validar).
+    const alreadyAwarded = await tx.technicianScoreEvent.count({ where: { dailyReportId: reportId, reason: VALIDATED_REASON } });
+    if (!alreadyAwarded) {
+      await tx.technicianScoreEvent.create({
+        data: {
+          userId: report.technicianId,
+          projectId,
+          dailyReportId: reportId,
+          points: SCORE_WEIGHTS.REPORT_VALIDATED_BY_REVIEWER,
+          reason: VALIDATED_REASON,
+          monthKey: monthKeyOf(new Date()),
+        },
+      });
+    }
     return u;
   });
 
@@ -233,11 +304,27 @@ export async function requestCorrection(projectId: string, reportId: string, com
   if (!report || report.projectId !== projectId) throw HttpError.notFound("Reporte no encontrado.");
   if (report.status === "DRAFT") throw HttpError.badRequest("El reporte aún está en borrador.");
 
-  return { previousSnapshot: report, updated: await prisma.dailyReport.update({
-    where: { id: reportId },
-    data: { status: "DRAFT", correctionRequested: true, correctionComment: comment },
-    include: REPORT_INCLUDE,
-  }) };
+  const updated = await prisma.$transaction(async (tx) => {
+    const u = await tx.dailyReport.update({
+      where: { id: reportId },
+      data: { status: "DRAFT", correctionRequested: true, correctionComment: comment },
+      include: REPORT_INCLUDE,
+    });
+    // La penalización por corrección estaba definida en SCORE_WEIGHTS pero nunca se aplicaba.
+    await tx.technicianScoreEvent.create({
+      data: {
+        userId: report.technicianId,
+        projectId,
+        dailyReportId: reportId,
+        points: SCORE_WEIGHTS.REPORT_CORRECTION_REQUESTED,
+        reason: `Corrección solicitada: ${comment}`.slice(0, 500),
+        monthKey: monthKeyOf(new Date()),
+      },
+    });
+    return u;
+  });
+
+  return { previousSnapshot: report, updated };
 }
 
 export async function addPhotos(
@@ -294,4 +381,6 @@ export async function deletePhoto(projectId: string, reportId: string, photoId: 
   const photo = await prisma.dailyReportPhoto.findUnique({ where: { id: photoId } });
   if (!photo || photo.dailyReportId !== reportId) throw HttpError.notFound("Fotografía no encontrada.");
   await prisma.dailyReportPhoto.delete({ where: { id: photoId } });
+  // Antes el archivo quedaba huérfano en disco.
+  await fs.unlink(absolutePath(photo.filePath)).catch((err) => logger.warn("No se pudo borrar el archivo de la foto", { error: err?.message, photoId }));
 }

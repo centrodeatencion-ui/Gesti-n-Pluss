@@ -34,6 +34,19 @@ export const addContact = asyncHandler(async (req: Request, res: Response) => {
   res.status(201).json({ contact });
 });
 
+export const updateContact = asyncHandler(async (req: Request, res: Response) => {
+  const body = contactSchema.partial().parse(req.body);
+  const contact = await service.updateContact(req.params.id, req.params.contactId, body);
+  await recordAudit({ userId: req.user!.sub, action: "UPDATE_CLIENT_CONTACT", resourceType: "Client", resourceId: req.params.id, ipAddress: req.ip, metadata: { contactId: contact.id } });
+  res.json({ contact });
+});
+
+export const deleteContact = asyncHandler(async (req: Request, res: Response) => {
+  await service.deleteContact(req.params.id, req.params.contactId);
+  await recordAudit({ userId: req.user!.sub, action: "DELETE_CLIENT_CONTACT", resourceType: "Client", resourceId: req.params.id, ipAddress: req.ip, metadata: { contactId: req.params.contactId } });
+  res.status(204).end();
+});
+
 export const archive = asyncHandler(async (req: Request, res: Response) => {
   const client = await service.archiveClient(req.params.id);
   await recordAudit({ userId: req.user!.sub, action: "ARCHIVE_CLIENT", resourceType: "Client", resourceId: client.id, ipAddress: req.ip });

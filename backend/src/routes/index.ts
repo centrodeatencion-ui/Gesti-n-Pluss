@@ -13,6 +13,8 @@ import settingsRoutes from "../modules/settings/settings.routes";
 import auditRoutes from "../modules/audit/audit.routes";
 import searchRoutes from "../modules/search/search.routes";
 import vehiclesRoutes from "../modules/vehicles/vehicles.routes";
+import myReportsRoutes from "../modules/dailyReports/myReports.routes";
+import odooRoutes from "../modules/odoo/odoo.routes";
 
 const router = Router();
 
@@ -30,5 +32,7 @@ router.use("/settings", settingsRoutes);
 router.use("/audit", auditRoutes);
 router.use("/search", searchRoutes);
 router.use("/vehicles", vehiclesRoutes);
+router.use("/my-reports", myReportsRoutes);
+router.use("/odoo", odooRoutes);
 
 export default router;

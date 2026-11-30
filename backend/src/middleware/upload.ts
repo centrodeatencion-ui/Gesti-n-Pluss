@@ -1,5 +1,6 @@
 import multer from "multer";
 import { env } from "../config/env";
+import { HttpError } from "../utils/httpError";
 
 const ALLOWED_IMAGE_MIME = new Set(["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"]);
 const ALLOWED_DOCUMENT_MIME = new Set([
@@ -22,7 +23,7 @@ export const uploadPhotos = multer({
   limits: { fileSize: env.maxUploadMb * 1024 * 1024, files: 10 },
   fileFilter: (_req, file, cb) => {
     if (!ALLOWED_IMAGE_MIME.has(file.mimetype)) {
-      cb(new Error("Formato de imagen no permitido. Use JPG, PNG, WEBP o HEIC."));
+      cb(HttpError.badRequest("Formato de imagen no permitido. Use JPG, PNG, WEBP o HEIC."));
       return;
     }
     cb(null, true);
@@ -36,7 +37,7 @@ export const uploadDocument = multer({
     const ext = file.originalname.toLowerCase().split(".").pop();
     const allowedExt = new Set(["pdf", "jpg", "jpeg", "png", "doc", "docx", "xls", "xlsx", "dwg"]);
     if (!ALLOWED_DOCUMENT_MIME.has(file.mimetype) && !(ext && allowedExt.has(ext))) {
-      cb(new Error("Tipo de documento no permitido."));
+      cb(HttpError.badRequest("Tipo de documento no permitido."));
       return;
     }
     cb(null, true);

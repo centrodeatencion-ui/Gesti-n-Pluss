@@ -9,6 +9,5 @@ router.use(requireAuth, requireRole("ADMIN"));
 router.get("/", controller.list);
 router.post("/", controller.create);
 router.patch("/:id", controller.update);
-router.post("/:id/reset-password", controller.resetPassword);
 
 export default router;

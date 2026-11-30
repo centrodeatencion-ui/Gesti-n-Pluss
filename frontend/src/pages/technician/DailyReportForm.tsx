@@ -1,9 +1,13 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ProjectsApi, ReportsApi } from "../../api/resources";
 import { apiErrorMessage } from "../../api/client";
 import type { DailyReport } from "../../api/types";
+import { formatDateOnly, toTimeInput } from "../../utils/dates";
+import { resolveTemplate, templateLabel, type PhotoShot } from "../projects/tabs/workReportTemplates";
+
+const REPORT_STATUS_LABEL: Record<string, string> = { DRAFT: "Borrador", SUBMITTED: "Enviado", VALIDATED: "Validado", CLOSED: "Cerrado" };
 
 const PHOTO_CATEGORIES = [
   { value: "ANTES", label: "Antes" },
@@ -21,19 +25,34 @@ function nowTime() {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
-function combine(timeStr: string): string {
+/**
+ * Une una hora "HH:MM" con el día del reporte (hora local). Al corregir un reporte de otro día,
+ * las horas deben quedar en ESE día, no en la fecha de hoy.
+ */
+function combine(timeStr: string, day?: string): string {
   const [h, m] = timeStr.split(":").map(Number);
   const d = new Date();
+  if (day) {
+    const [y, mo, dd] = day.split("-").map(Number);
+    d.setFullYear(y, mo - 1, dd);
+  }
   d.setHours(h, m, 0, 0);
   return d.toISOString();
 }
 
 export function DailyReportForm() {
-  const { id } = useParams<{ id: string }>();
+  // Con reportId el formulario corrige un reporte concreto (de cualquier fecha) devuelto para corrección.
+  const { id, reportId } = useParams<{ id: string; reportId?: string }>();
+  const isCorrectionMode = !!reportId;
   const navigate = useNavigate();
+  const qc = useQueryClient();
 
   const { data: project } = useQuery({ queryKey: ["project", id], queryFn: () => ProjectsApi.get(id!), enabled: !!id });
-  const { data: existingReport, refetch } = useQuery({ queryKey: ["today-report", id], queryFn: () => ReportsApi.today(id!), enabled: !!id });
+  const { data: existingReport, refetch } = useQuery({
+    queryKey: isCorrectionMode ? ["report", id, reportId] : ["today-report", id],
+    queryFn: () => (isCorrectionMode ? ReportsApi.get(id!, reportId!) : ReportsApi.today(id!)),
+    enabled: !!id,
+  });
 
   const [report, setReport] = useState<DailyReport | null>(null);
   const [workStartAt, setWorkStartAt] = useState(nowTime());
@@ -62,6 +81,20 @@ export function DailyReportForm() {
   useEffect(() => {
     if (existingReport) {
       setReport(existingReport);
+      // Antes no se restauraban las horas: al volver a guardar el borrador, la hora de inicio
+      // se sobrescribía con la hora actual y se perdían fin/llegada/salida.
+      setWorkStartAt(toTimeInput(existingReport.workStartAt) || nowTime());
+      setWorkEndAt(toTimeInput(existingReport.workEndAt));
+      setArrivalAt(toTimeInput(existingReport.arrivalAt));
+      setDepartureAt(toTimeInput(existingReport.departureAt));
+      if (existingReport.arrivalAt || existingReport.departureAt) setShowMovilization(true);
+      const obstacle = existingReport.obstacles?.[0];
+      if (obstacle) {
+        setObstacleType(obstacle.type);
+        setObstacleDescription(obstacle.description);
+        setObstaclePriority(obstacle.priority);
+        setObstacleArea(obstacle.relatedArea ?? "");
+      }
       setDailyProgressPercent(Number(existingReport.dailyProgressPercent));
       setAccumulatedProgressPercent(Number(existingReport.accumulatedProgressPercent));
       setActivities(existingReport.activities);
@@ -74,15 +107,19 @@ export function DailyReportForm() {
     }
   }, [existingReport, project]);
 
-  if (!project) return <p className="text-slate-400">Cargando…</p>;
+  if (!project || (isCorrectionMode && !report)) return <p className="text-slate-400">Cargando…</p>;
+
+  // Día del reporte ("YYYY-MM-DD"): el del reporte que se corrige, o hoy.
+  const reportDay = report ? report.reportDate.slice(0, 10) : undefined;
+  const dayLabel = report ? formatDateOnly(report.reportDate) : new Date().toLocaleDateString("es-GT");
 
   if (report && report.status !== "DRAFT") {
     return (
       <div className="mx-auto max-w-lg space-y-3">
-        <h1 className="text-xl font-bold text-slate-800">Reporte de hoy ya enviado</h1>
+        <h1 className="text-xl font-bold text-slate-800">{isCorrectionMode ? "Este reporte no tiene correcciones pendientes" : "Reporte de hoy ya enviado"}</h1>
         <div className="card">
           <p className="text-sm text-slate-600">
-            Ya enviaste el reporte de hoy para <b>{project.name}</b>. Estado: <b>{report.status}</b>.
+            El reporte del {dayLabel} de <b>{project.name}</b> ya fue enviado. Estado: <b>{REPORT_STATUS_LABEL[report.status] ?? report.status}</b>.
           </p>
           {report.correctionRequested && (
             <p className="mt-2 rounded-lg bg-amber-50 p-2 text-sm text-amber-800">
@@ -99,10 +136,10 @@ export function DailyReportForm() {
 
   function buildPayload() {
     return {
-      workStartAt: combine(workStartAt),
-      workEndAt: workEndAt ? combine(workEndAt) : undefined,
-      arrivalAt: arrivalAt ? combine(arrivalAt) : undefined,
-      departureAt: departureAt ? combine(departureAt) : undefined,
+      workStartAt: combine(workStartAt, reportDay),
+      workEndAt: workEndAt ? combine(workEndAt, reportDay) : undefined,
+      arrivalAt: arrivalAt ? combine(arrivalAt, reportDay) : undefined,
+      departureAt: departureAt ? combine(departureAt, reportDay) : undefined,
       dailyProgressPercent,
       accumulatedProgressPercent,
       activities,
@@ -120,7 +157,8 @@ export function DailyReportForm() {
     setError(null);
     setSavingDraft(true);
     try {
-      const saved = await ReportsApi.saveDraft(id!, buildPayload());
+      // Un borrador ya existente se actualiza por id (así se conserva su fecha original).
+      const saved = report ? await ReportsApi.updateDraft(id!, report.id, buildPayload()) : await ReportsApi.saveDraft(id!, buildPayload());
       setReport(saved);
       await refetch();
     } catch (err) {
@@ -128,6 +166,29 @@ export function DailyReportForm() {
     } finally {
       setSavingDraft(false);
     }
+  }
+
+  /** Foto pedida por la plantilla: guarda el borrador si aún no existe y la sube con su categoría y descripción. */
+  async function uploadShot(shot: PhotoShot, files: File[]) {
+    if (!files.length) return;
+    setError(null);
+    setUploadingPhotos(true);
+    try {
+      const current = report ?? (await ReportsApi.saveDraft(id!, buildPayload()));
+      await ReportsApi.uploadPhotos(id!, current.id, files, shot.category, shot.label);
+      setReport(await ReportsApi.get(id!, current.id));
+    } catch (err) {
+      setError(apiErrorMessage(err));
+    } finally {
+      setUploadingPhotos(false);
+    }
+  }
+
+  /** Marca o desmarca una actividad de la plantilla en "Actividades realizadas" (una por línea). */
+  function toggleActivity(line: string) {
+    const current = activities.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const has = current.some((l) => l.toLowerCase() === line.toLowerCase());
+    setActivities((has ? current.filter((l) => l.toLowerCase() !== line.toLowerCase()) : [...current, line]).join("\n"));
   }
 
   async function uploadPhotos() {
@@ -142,6 +203,17 @@ export function DailyReportForm() {
       setError(apiErrorMessage(err));
     } finally {
       setUploadingPhotos(false);
+    }
+  }
+
+  async function removePhoto(photoId: string) {
+    if (!report || !window.confirm("¿Quitar esta foto del reporte?")) return;
+    setError(null);
+    try {
+      await ReportsApi.deletePhoto(id!, report.id, photoId);
+      setReport(await ReportsApi.get(id!, report.id));
+    } catch (err) {
+      setError(apiErrorMessage(err));
     }
   }
 
@@ -163,6 +235,7 @@ export function DailyReportForm() {
         setReport(currentReport);
       }
       await ReportsApi.submit(id!, currentReport.id, buildPayload());
+      qc.invalidateQueries({ queryKey: ["my-corrections"] });
       navigate("/mis-proyectos");
     } catch (err) {
       setError(apiErrorMessage(err));
@@ -174,11 +247,28 @@ export function DailyReportForm() {
   return (
     <div className="mx-auto max-w-lg space-y-4 pb-24">
       <div>
-        <h1 className="text-xl font-bold text-slate-800">Registrar avance</h1>
+        <h1 className="text-xl font-bold text-slate-800">{isCorrectionMode ? "Corregir reporte" : "Registrar avance"}</h1>
         <p className="text-sm text-slate-500">
-          {project.name} · {new Date().toLocaleDateString("es-GT")}
+          {project.name} · {dayLabel}
         </p>
       </div>
+
+      {report?.correctionRequested && report.status === "DRAFT" && (
+        <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800">
+          <b>Corrección solicitada para el reporte del {dayLabel}:</b> {report.correctionComment}
+          <p className="mt-1 text-xs">Corrige lo indicado (datos, horas o fotos) y vuelve a enviar el reporte.</p>
+        </div>
+      )}
+
+      <TemplateGuide
+        templateKey={project.reportTemplateKey}
+        options={project.reportTemplateOptions}
+        activities={activities}
+        photos={report?.photos ?? []}
+        busy={uploadingPhotos}
+        onToggleActivity={toggleActivity}
+        onShot={uploadShot}
+      />
 
       <Section title="Horario efectivo de trabajo">
         <p className="mb-2 text-xs text-slate-400">Registra la hora en que iniciaste labores en el sitio, no la hora de salida hacia el proyecto.</p>
@@ -258,7 +348,17 @@ export function DailyReportForm() {
             {report.photos.length > 0 && (
               <div className="mb-2 flex flex-wrap gap-2">
                 {report.photos.map((p) => (
-                  <img key={p.id} src={ReportsApi.photoUrl(id!, p.id)} className="h-16 w-16 rounded-lg object-cover" alt="" />
+                  <div key={p.id} className="relative">
+                    <img src={ReportsApi.photoUrl(id!, p.id)} className="h-16 w-16 rounded-lg object-cover" alt="" />
+                    <button
+                      type="button"
+                      onClick={() => removePhoto(p.id)}
+                      className="absolute -right-1.5 -top-1.5 grid h-5 w-5 place-items-center rounded-full bg-red-600 text-[11px] text-white shadow"
+                      aria-label="Quitar foto"
+                    >
+                      ✕
+                    </button>
+                  </div>
                 ))}
               </div>
             )}
@@ -304,6 +404,109 @@ export function DailyReportForm() {
           {submitting ? "Enviando…" : "Enviar reporte"}
         </button>
       </div>
+    </div>
+  );
+}
+
+const SHOT_LABEL: Record<string, string> = { ANTES: "Antes", DURANTE: "Durante", DESPUES: "Después" };
+
+/**
+ * Guía de la plantilla del proyecto: actividades típicas (un toque las agrega a "Actividades
+ * realizadas") y fotos que se deben tomar (cada una se sube con su categoría y descripción).
+ */
+function TemplateGuide({
+  templateKey,
+  options,
+  activities,
+  photos,
+  busy,
+  onToggleActivity,
+  onShot,
+}: {
+  templateKey?: string | null;
+  options?: Record<string, boolean> | null;
+  activities: string;
+  photos: { description?: string | null }[];
+  busy: boolean;
+  onToggleActivity: (line: string) => void;
+  onShot: (shot: PhotoShot, files: File[]) => void;
+}) {
+  const [open, setOpen] = useState(true);
+  const t = resolveTemplate(templateKey, options);
+  if (!t || (!t.worksDone && !t.photos.length)) return null;
+  const done = new Set(activities.split(/\r?\n/).map((l) => l.trim().toLowerCase()));
+  const taken = (label: string) => photos.filter((p) => p.description?.trim().toLowerCase() === label.toLowerCase()).length;
+  const pendingData = t.technical.filter((f) => !f.value);
+
+  return (
+    <div className="card border-brand-200 bg-brand-50/40">
+      <button type="button" className="flex w-full items-center justify-between text-left" onClick={() => setOpen((s) => !s)}>
+        <span>
+          <span className="block text-sm font-semibold uppercase text-brand-700">Guía del trabajo</span>
+          <span className="block text-xs text-slate-500">{templateLabel(templateKey, options)}</span>
+        </span>
+        <span className="text-slate-400">{open ? "▲" : "▼"}</span>
+      </button>
+      {open && (
+        <div className="mt-3 space-y-4">
+          {!!t.worksDone && (
+            <div>
+              <div className="mb-1 text-xs font-medium text-slate-500">Toque las actividades que realizó hoy (se agregan a "Actividades realizadas"):</div>
+              <div className="flex flex-wrap gap-1.5">
+                {t.worksDone.split("\n").map((line) => {
+                  const on = done.has(line.toLowerCase());
+                  return (
+                    <button
+                      type="button"
+                      key={line}
+                      onClick={() => onToggleActivity(line)}
+                      className={`rounded-full border px-2.5 py-1 text-left text-xs ${on ? "border-brand-600 bg-brand-600 text-white" : "border-slate-300 bg-white text-slate-700"}`}
+                    >
+                      {on ? "✓ " : "+ "}
+                      {line}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          {!!t.photos.length && (
+            <div>
+              <div className="mb-1 text-xs font-medium text-slate-500">Fotos que pide el informe (toque para tomarla; se guarda con su descripción):</div>
+              <div className="divide-y rounded-lg border bg-white">
+                {t.photos.map((shot) => {
+                  const n = taken(shot.label);
+                  return (
+                    <label key={shot.label} className={`flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-sm ${busy ? "pointer-events-none opacity-60" : ""}`}>
+                      <span className="min-w-0">
+                        <span className="mr-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-slate-500">{SHOT_LABEL[shot.category]}</span>
+                        <span className={n ? "text-slate-500" : "text-slate-800"}>{shot.label}</span>
+                      </span>
+                      <span className={`shrink-0 text-xs font-medium ${n ? "text-green-700" : "text-brand-700"}`}>{n ? `✓ ${n} foto(s) · otra` : "📷 Tomar"}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        multiple
+                        className="hidden"
+                        onChange={(e) => {
+                          onShot(shot, Array.from(e.target.files ?? []));
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          {!!pendingData.length && (
+            <p className="text-xs text-slate-500">
+              <b>Anote en "Notas importantes"</b> los datos técnicos que apliquen hoy: {pendingData.map((f) => f.label.toLowerCase()).join(", ")}.
+            </p>
+          )}
+        </div>
+      )}
     </div>
   );
 }

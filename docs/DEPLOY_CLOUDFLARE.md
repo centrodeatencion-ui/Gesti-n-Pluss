@@ -16,17 +16,20 @@ Nginx (frontend, puerto 80 interno) ──proxy /api──> Backend (Node/Expres
    └── Archivos estáticos del SPA                         └── PostgreSQL + /data/storage (disco del servidor)
 ```
 
-**Importante:** Cloudflare Access protege el *acceso a la aplicación* a nivel de red/identidad
-(por ejemplo, exigiendo login corporativo antes de siquiera llegar al servidor), pero **no
-reemplaza la autenticación propia de Pluss_Gestión**. La aplicación mantiene su propio login,
-roles (Administrador/Técnico/Gerencial) y control de permisos en el backend, ya que
-Cloudflare Access no conoce los roles internos del negocio.
+**Importante:** Cloudflare Access **es la autenticación de Pluss_Gestión**; la aplicación ya no
+tiene login ni contraseñas propias. Cloudflare identifica a la persona (correo + código de
+verificación) y adjunta a cada petición un JWT firmado (`Cf-Access-Jwt-Assertion`). El backend
+valida ese JWT (firma, `aud` = `CF_ACCESS_AUD`, `iss` = `CF_ACCESS_TEAM_DOMAIN`) y busca al usuario
+por correo en su base de datos, que es donde viven los roles (Administrador/Técnico/Gerencial) y
+los permisos. Un correo permitido por Cloudflare pero no registrado (o inactivo) en la aplicación
+recibe "sin acceso".
 
 ## Pasos de despliegue
 
 1. **Servidor**: Linux con Docker y Docker Compose instalados.
 2. Clonar el repositorio en el servidor, copiar `.env.example` a `.env` y completar todos los
-   valores (contraseñas, secretos JWT, credenciales SMTP/Telegram/Gemini, dominio).
+   valores (contraseña de PostgreSQL, `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD`, credenciales
+   SMTP/Telegram/Gemini, dominio).
 3. Ejecutar:
    ```bash
    docker compose build
@@ -42,18 +45,17 @@ Cloudflare Access no conoce los roles internos del negocio.
    servicio `http://frontend:80` (o `http://localhost:8080` si el túnel corre en el host).
    Descomentar el servicio `cloudflared` en `docker-compose.yml` y definir
    `CLOUDFLARE_TUNNEL_TOKEN` en `.env`, o instalar `cloudflared` directamente en el host.
-6. **Cloudflare Access** (opcional pero recomendado): configurar una política de Access sobre
-   el hostname público para exigir autenticación corporativa (Google Workspace, GitHub, OTP por
-   correo, etc.) antes de llegar al login de la aplicación. Esto añade una capa adicional de
-   seguridad perimetral.
-7. Configurar `COOKIE_DOMAIN` y `FRONTEND_ORIGIN` en `.env` con el dominio público real.
-8. Verificar `COOKIE_SECURE=true` en producción (requiere HTTPS, que Cloudflare provee por
-   defecto).
+6. **Cloudflare Access** (obligatorio): crear una aplicación *Self-hosted* sobre el hostname
+   público con una política que permita los correos del personal (OTP por correo, Google
+   Workspace, etc.). Copiar su *Application Audience (AUD) Tag* a `CF_ACCESS_AUD` y el dominio
+   del equipo (`https://<equipo>.cloudflareaccess.com`) a `CF_ACCESS_TEAM_DOMAIN`.
+7. Configurar `FRONTEND_ORIGIN` y `APP_URL` en `.env` con el dominio público real.
 
 ## Consideraciones de seguridad adicionales
 
 - El backend nunca debe exponerse directamente a Internet; solo el frontend/Nginx debe recibir
   tráfico del túnel, y Nginx reenvía `/api` al backend por la red interna de Docker.
-- Las cookies de sesión son `httpOnly` y `secure`, con `SameSite=Lax`.
+- La sesión es la de Cloudflare Access (cookie `CF_Authorization`); "Salir" en la aplicación
+  redirige a `/cdn-cgi/access/logout`.
 - Todas las rutas de la API verifican el rol y la pertenencia del usuario al recurso (proyecto)
   en el backend — nunca confiar solo en lo que oculta el frontend.

@@ -18,7 +18,7 @@ export async function listByProject(projectId: string, status?: string) {
 
 export async function listOpenAcrossProjects() {
   return prisma.obstacle.findMany({
-    where: { status: { in: ["OPEN", "IN_PROGRESS"] } },
+    where: { status: { in: ["OPEN", "IN_PROGRESS"] }, project: { deletedAt: null } },
     include: {
       technician: { select: { name: true } },
       project: { select: { id: true, name: true, code: true } },
@@ -54,12 +54,18 @@ export async function updateObstacle(projectId: string, obstacleId: string, inpu
   const obstacle = await prisma.obstacle.findUnique({ where: { id: obstacleId } });
   if (!obstacle || obstacle.projectId !== projectId) throw HttpError.notFound("Obstáculo no encontrado.");
 
+  const isClosing = input.status === "RESOLVED" || input.status === "CLOSED";
+  const wasClosed = obstacle.status === "RESOLVED" || obstacle.status === "CLOSED";
+  const isReopening = (input.status === "OPEN" || input.status === "IN_PROGRESS") && wasClosed;
+
   return prisma.obstacle.update({
     where: { id: obstacleId },
     data: {
       ...input,
-      resolvedById: input.status === "RESOLVED" || input.status === "CLOSED" ? resolvedById : obstacle.resolvedById,
-      resolvedAt: input.status === "RESOLVED" || input.status === "CLOSED" ? new Date() : obstacle.resolvedAt,
+      // Se conserva quién/cuándo resolvió la primera vez (pasar de RESOLVED a CLOSED no lo sobrescribe);
+      // si se reabre, se limpia para que no figure como resuelto.
+      resolvedById: isReopening ? null : isClosing && !wasClosed ? resolvedById : obstacle.resolvedById,
+      resolvedAt: isReopening ? null : isClosing && !wasClosed ? new Date() : obstacle.resolvedAt,
     },
   });
 }

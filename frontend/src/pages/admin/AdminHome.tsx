@@ -7,6 +7,7 @@ import { VehiclesPanel } from "./VehiclesPanel";
 import { SettingsPanel } from "./SettingsPanel";
 import { OpenObstaclesPanel } from "./OpenObstaclesPanel";
 import { AuditPanel } from "./AuditPanel";
+import { OdooQuotationsPanel } from "./OdooQuotationsPanel";
 
 export function AdminHome() {
   const { user } = useAuth();
@@ -16,6 +17,7 @@ export function AdminHome() {
     "Vehículos",
     "Plantillas de fases",
     "Solicitudes de apoyo",
+    "Presupuestos Odoo",
     ...(user?.role === "ADMIN" ? ["Configuración", "Auditoría"] : []),
   ];
   const [tab, setTab] = useState(tabs[0]);
@@ -42,6 +44,7 @@ export function AdminHome() {
       {tab === "Vehículos" && <VehiclesPanel />}
       {tab === "Plantillas de fases" && <PhaseTemplatesPanel />}
       {tab === "Solicitudes de apoyo" && <OpenObstaclesPanel />}
+      {tab === "Presupuestos Odoo" && <OdooQuotationsPanel />}
       {tab === "Configuración" && <SettingsPanel />}
       {tab === "Auditoría" && <AuditPanel />}
     </div>

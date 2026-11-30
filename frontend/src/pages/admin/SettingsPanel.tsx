@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { SettingsApi } from "../../api/resources";
+import { formatDateOnly } from "../../utils/dates";
 
 const DAYS = [
   { value: 0, label: "Domingo" },
@@ -108,7 +109,7 @@ export function SettingsPanel() {
           {holidays?.map((h: any) => (
             <li key={h.id} className="flex items-center justify-between">
               <span>
-                {new Date(h.date).toLocaleDateString("es-GT")} {h.description ? `— ${h.description}` : ""}
+                {formatDateOnly(h.date)} {h.description ? `— ${h.description}` : ""}
               </span>
               <button className="text-xs text-red-600 hover:underline" onClick={() => removeHoliday(h.id)}>
                 Eliminar

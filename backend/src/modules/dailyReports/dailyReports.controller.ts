@@ -4,6 +4,8 @@ import { assertProjectAccess } from "../projects/access";
 import { absolutePath } from "../../lib/storage";
 import * as service from "./dailyReports.service";
 import { recordAudit } from "../audit/audit.service";
+import { notifyUser } from "../notifications/notifications.service";
+import { formatBusinessDate } from "../../utils/businessDate";
 import { saveDraftSchema, submitReportSchema, requestCorrectionSchema, photoMetaSchema } from "./dailyReports.validators";
 
 export const list = asyncHandler(async (req: Request, res: Response) => {
@@ -27,6 +29,16 @@ export const saveDraft = asyncHandler(async (req: Request, res: Response) => {
   const body = saveDraftSchema.parse(req.body);
   const report = await service.saveDraft(req.params.id, req.user!.sub, body);
   res.status(201).json({ report });
+});
+
+export const updateDraft = asyncHandler(async (req: Request, res: Response) => {
+  const body = saveDraftSchema.parse(req.body);
+  const report = await service.updateDraft(req.params.id, req.user!.sub, req.params.reportId, body);
+  res.json({ report });
+});
+
+export const myCorrections = asyncHandler(async (req: Request, res: Response) => {
+  res.json({ reports: await service.listMyPendingCorrections(req.user!.sub) });
 });
 
 export const submit = asyncHandler(async (req: Request, res: Response) => {
@@ -53,6 +65,12 @@ export const requestCorrection = asyncHandler(async (req: Request, res: Response
     ipAddress: req.ip,
     metadata: { comment: body.comment, previousSnapshot },
   });
+  await notifyUser(
+    updated.technicianId,
+    "Corrección solicitada en un reporte",
+    `Se pidió corregir tu reporte del ${formatBusinessDate(updated.reportDate)}: ${body.comment}. Entra a "Mis proyectos" → "Reportes por corregir".`,
+    req.params.id
+  );
   res.json({ report: updated });
 });
 

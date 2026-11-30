@@ -3,7 +3,7 @@ import { prisma } from "../../lib/prisma";
 import { HttpError } from "../../utils/httpError";
 import { AccessTokenPayload } from "../../utils/jwt";
 import { assertProjectAccess, accessibleProjectIdsForUser } from "./access";
-import { getProjectSemaphore } from "./runtime.service";
+import { getProjectSemaphore, loadSemaphoreContext } from "./runtime.service";
 import { dispatchEvent } from "../notifications/notifications.service";
 import type { z } from "zod";
 import type {
@@ -20,19 +20,35 @@ type UpdateFinancialInput = z.infer<typeof updateFinancialSchema>;
 type PauseProjectInput = z.infer<typeof pauseProjectSchema>;
 type ProjectFilters = z.infer<typeof projectFiltersSchema>;
 
+/**
+ * Siguiente código libre "<TIPO>-<AÑO>-<NNN>". Se basa en el mayor correlativo existente con
+ * ese prefijo (no en un conteo), para no repetir códigos si cambia el tipo de un proyecto.
+ */
 async function generateProjectCode(projectTypeId: string): Promise<string> {
-  const type = await prisma.projectType.findUniqueOrThrow({ where: { id: projectTypeId } });
-  const year = new Date().getFullYear();
-  const count = await prisma.project.count({
-    where: { projectTypeId, createdAt: { gte: new Date(`${year}-01-01`) } },
-  });
-  const seq = String(count + 1).padStart(3, "0");
-  return `${type.code}-${year}-${seq}`;
+  const type = await prisma.projectType.findUnique({ where: { id: projectTypeId } });
+  if (!type) throw HttpError.badRequest("Tipo de proyecto no válido.");
+  const prefix = `${type.code}-${new Date().getFullYear()}-`;
+  const existing = await prisma.project.findMany({ where: { code: { startsWith: prefix } }, select: { code: true } });
+  const maxSeq = existing.reduce((max, p) => Math.max(max, Number(p.code.slice(prefix.length)) || 0), 0);
+  return `${prefix}${String(maxSeq + 1).padStart(3, "0")}`;
+}
+
+function isUniqueViolation(err: unknown): boolean {
+  return err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002";
 }
 
 export async function createProject(input: CreateProjectInput, createdById: string) {
-  const code = await generateProjectCode(input.projectTypeId);
+  // Dos altas simultáneas pueden calcular el mismo código; se reintenta con el siguiente.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await insertProject(input, createdById, await generateProjectCode(input.projectTypeId));
+    } catch (err) {
+      if (!isUniqueViolation(err) || attempt >= 4) throw err;
+    }
+  }
+}
 
+async function insertProject(input: CreateProjectInput, createdById: string, code: string) {
   const project = await prisma.project.create({
     data: {
       code,
@@ -49,6 +65,8 @@ export async function createProject(input: CreateProjectInput, createdById: stri
       notes: input.notes,
       estimatedStartDate: input.estimatedStartDate,
       estimatedEndDate: input.estimatedEndDate,
+      reportTemplateKey: input.reportTemplateKey ?? null,
+      reportTemplateOptions: input.reportTemplateOptions ?? {},
       status: "DRAFT",
       createdById,
       financial: input.financial
@@ -127,29 +145,31 @@ export async function listProjects(user: AccessTokenPayload, filters: ProjectFil
 
   const projects = await prisma.project.findMany({ where, include: PROJECT_INCLUDE, orderBy: { updatedAt: "desc" } });
 
-  const withSemaphore = await Promise.all(
-    projects.map(async (p) => ({
-      ...stripFinancialsIfNeeded(p, user.role),
-      semaphore: await getProjectSemaphore(p.id),
-    }))
+  const semaphoreContext = await loadSemaphoreContext();
+  const withSemaphore = [];
+  // Secuencial a propósito: evita lanzar decenas de consultas en paralelo contra el pool de Postgres.
+  for (const p of projects) {
+    withSemaphore.push({ ...stripFinancialsIfNeeded(p, user.role), semaphore: await getProjectSemaphore(p.id, semaphoreContext) });
+  }
+
+  // Los filtros se combinan (antes solo se aplicaba el primero que viniera informado).
+  return withSemaphore.filter(
+    (p) =>
+      (!filters.semaphore || p.semaphore.color === filters.semaphore) &&
+      (filters.minProgress === undefined || Number(p.accumulatedProgressPercent) >= filters.minProgress) &&
+      (filters.maxProgress === undefined || Number(p.accumulatedProgressPercent) <= filters.maxProgress)
   );
-
-  if (filters.semaphore) {
-    return withSemaphore.filter((p) => p.semaphore.color === filters.semaphore);
-  }
-  if (filters.minProgress !== undefined) {
-    return withSemaphore.filter((p) => Number(p.accumulatedProgressPercent) >= filters.minProgress!);
-  }
-  if (filters.maxProgress !== undefined) {
-    return withSemaphore.filter((p) => Number(p.accumulatedProgressPercent) <= filters.maxProgress!);
-  }
-
-  return withSemaphore;
 }
 
 export async function updateProject(id: string, input: UpdateProjectInput, userId: string) {
   const project = await prisma.project.findUnique({ where: { id } });
   if (!project || project.deletedAt) throw HttpError.notFound("Proyecto no encontrado.");
+
+  const start = input.estimatedStartDate ?? project.estimatedStartDate;
+  const end = input.estimatedEndDate ?? project.estimatedEndDate;
+  if (start && end && end < start) {
+    throw HttpError.badRequest("La fecha fin estimada no puede ser anterior a la fecha de inicio estimada.");
+  }
 
   return prisma.project.update({ where: { id }, data: input, include: PROJECT_INCLUDE });
 }
@@ -171,6 +191,9 @@ export async function changeStatus(id: string, newStatus: string, comment: strin
   if (project.status === "PAUSED") {
     throw HttpError.badRequest("El proyecto está pausado. Reactívelo antes de cambiar su estado.");
   }
+  if (project.status === newStatus) {
+    throw HttpError.badRequest("El proyecto ya se encuentra en ese estado.");
+  }
 
   const updated = await prisma.$transaction(async (tx) => {
     const u = await tx.project.update({
@@ -178,7 +201,8 @@ export async function changeStatus(id: string, newStatus: string, comment: strin
       data: {
         status: newStatus as any,
         actualStartDate: newStatus === "ACTIVE" && !project.actualStartDate ? new Date() : undefined,
-        actualEndDate: newStatus === "FINISHED" ? new Date() : undefined,
+        // Al finalizar se registra la fecha real de cierre; si se reabre, se limpia.
+        actualEndDate: newStatus === "FINISHED" ? new Date() : project.status === "FINISHED" ? null : undefined,
       },
     });
     await tx.projectStatusHistory.create({

@@ -30,12 +30,24 @@ export async function assignTechnician(
   });
   if (existingActiveSame) throw HttpError.conflict("El técnico ya tiene ese rol activo en el proyecto.");
 
+  if (role === "SUPPORT") {
+    const isResponsible = await prisma.projectAssignment.findFirst({
+      where: { projectId, userId: targetUserId, role: "RESPONSIBLE", active: true },
+    });
+    if (isResponsible) throw HttpError.conflict("El técnico ya es el responsable del proyecto; no puede ser también de apoyo.");
+  }
+
   const assignment = await prisma.$transaction(async (tx) => {
     if (role === "RESPONSIBLE") {
-      const current = await tx.projectAssignment.findFirst({
-        where: { projectId, role: "RESPONSIBLE", active: true },
+      // Sale el responsable anterior y, si el nuevo responsable estaba como apoyo, deja de estarlo.
+      const toClose = await tx.projectAssignment.findMany({
+        where: {
+          projectId,
+          active: true,
+          OR: [{ role: "RESPONSIBLE" }, { role: "SUPPORT", userId: targetUserId }],
+        },
       });
-      if (current) {
+      for (const current of toClose) {
         await tx.projectAssignment.update({
           where: { id: current.id },
           data: { active: false, endDate: new Date(), unassignedById: assignedById },

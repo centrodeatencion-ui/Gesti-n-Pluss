@@ -16,16 +16,38 @@ import type {
   Vehicle,
   VehicleSummary,
   DashboardAnalytics,
+  PendingCorrection,
+  OdooStatus,
+  OdooQuotation,
+  OdooQuotationLine,
+  WorkReport,
+  WorkPhotoCategory,
+  DailyPhotoOption,
+  StaffOption,
+  ImproveKind,
+  DailyInforme,
 } from "./types";
+
+export const OdooApi = {
+  status: () => api.get<OdooStatus>("/odoo/status").then((r) => r.data),
+  quotations: (params: { q?: string; state?: string; page?: number; pageSize?: number }) =>
+    api
+      .get<{ total: number; page: number; pageSize: number; quotations: OdooQuotation[] }>("/odoo/quotations", { params })
+      .then((r) => r.data),
+  quotation: (id: number) =>
+    api.get<{ quotation: OdooQuotation & { lines: OdooQuotationLine[] } }>(`/odoo/quotations/${id}`).then((r) => r.data.quotation),
+  link: (orderId: number, projectId: string) => api.post(`/odoo/quotations/${orderId}/link`, { projectId }).then((r) => r.data),
+  importClient: (orderId: number) =>
+    api.post<{ client: Client; created: boolean }>(`/odoo/quotations/${orderId}/import-client`).then((r) => r.data),
+  unlink: (projectId: string) => api.post(`/odoo/projects/${projectId}/unlink`).then((r) => r.data),
+  sync: (projectId?: string) =>
+    api.post<{ updated: number; missing: string[] }>("/odoo/sync", projectId ? { projectId } : {}).then((r) => r.data),
+};
 
 // ---- Auth ----
 export const AuthApi = {
-  login: (email: string, password: string) => api.post<{ user: User }>("/auth/login", { email, password }).then((r) => r.data.user),
-  logout: () => api.post("/auth/logout"),
+  logout: () => api.post<{ ok: boolean; logoutUrl: string }>("/auth/logout").then((r) => r.data),
   me: () => api.get<{ user: User }>("/auth/me").then((r) => r.data.user),
-  changePassword: (currentPassword: string, newPassword: string) =>
-    api.post("/auth/change-password", { currentPassword, newPassword }),
-  forgotPassword: (email: string) => api.post("/auth/forgot-password", { email }),
 };
 
 // ---- Users ----
@@ -37,10 +59,9 @@ export function isPendingEmail(email: string): boolean {
 export const UsersApi = {
   list: (params?: Record<string, string>) => api.get<{ users: User[] }>("/users", { params }).then((r) => r.data.users),
   create: (data: { email?: string; name: string; phone?: string; dpi?: string; role: string }) =>
-    api.post<{ user: User; temporaryPassword: string; emailIsPending: boolean }>("/users", data).then((r) => r.data),
+    api.post<{ user: User; emailIsPending: boolean }>("/users", data).then((r) => r.data),
   update: (id: string, data: Partial<{ name: string; email: string; phone: string; dpi: string; role: string; active: boolean }>) =>
     api.patch<{ user: User }>(`/users/${id}`, data).then((r) => r.data.user),
-  resetPassword: (id: string) => api.post<{ temporaryPassword: string }>(`/users/${id}/reset-password`).then((r) => r.data),
 };
 
 // ---- Vehicles ----
@@ -63,6 +84,60 @@ export const VehiclesApi = {
 type ClientContactInput = Partial<Omit<ClientContact, "id" | "clientId">> & { name: string };
 type ClientCreateInput = Partial<Omit<Client, "id" | "contacts">> & { name: string; contacts?: ClientContactInput[] };
 type ClientUpdateInput = Partial<Pick<Client, "name" | "legalName" | "taxId" | "address" | "notes">>;
+
+export const ClientLogoApi = {
+  /** El sufijo de versión evita que el navegador muestre el logo anterior tras reemplazarlo. */
+  url: (c: Pick<Client, "id" | "logoPath">) => (c.logoPath ? `/api/clients/${c.id}/logo?v=${encodeURIComponent(c.logoPath)}` : null),
+  upload: (clientId: string, file: File) => {
+    const fd = new FormData();
+    fd.append("logo", file);
+    return api.post<{ client: Client }>(`/clients/${clientId}/logo`, fd).then((r) => r.data.client);
+  },
+  remove: (clientId: string) => api.delete(`/clients/${clientId}/logo`),
+};
+
+const wr = (projectId: string) => `/projects/${projectId}/work-reports`;
+
+export const WorkReportsApi = {
+  list: (projectId: string) => api.get<{ workReports: WorkReport[] }>(wr(projectId)).then((r) => r.data.workReports),
+  get: (projectId: string, id: string) => api.get<{ workReport: WorkReport }>(`${wr(projectId)}/${id}`).then((r) => r.data.workReport),
+  create: (projectId: string, data: Record<string, unknown>) =>
+    api.post<{ workReport: WorkReport }>(wr(projectId), data).then((r) => r.data.workReport),
+  update: (projectId: string, id: string, data: Record<string, unknown>) =>
+    api.patch<{ workReport: WorkReport }>(`${wr(projectId)}/${id}`, data).then((r) => r.data.workReport),
+  archive: (projectId: string, id: string) => api.delete(`${wr(projectId)}/${id}`),
+  uploadPhotos: (projectId: string, id: string, files: File[], category: WorkPhotoCategory, caption?: string) => {
+    const fd = new FormData();
+    files.forEach((f) => fd.append("photos", f));
+    fd.append("category", category);
+    if (caption) fd.append("caption", caption);
+    return api.post(`${wr(projectId)}/${id}/photos`, fd);
+  },
+  staffOptions: (projectId: string) => api.get<{ staff: StaffOption[] }>(`${wr(projectId)}/staff-options`).then((r) => r.data.staff),
+  improveText: (projectId: string, kind: ImproveKind, texts: string[]) =>
+    api.post<{ texts: string[]; ai: boolean }>(`${wr(projectId)}/improve-text`, { kind, texts }).then((r) => r.data),
+  dailyPhotos: (projectId: string) => api.get<{ photos: DailyPhotoOption[] }>(`${wr(projectId)}/daily-photos`).then((r) => r.data.photos),
+  dailyPhotoUrl: (projectId: string, photoId: string) => `/api/projects/${projectId}/daily-reports/photos/${photoId}/file`,
+  importDailyPhotos: (projectId: string, id: string, photoIds: string[], category: WorkPhotoCategory) =>
+    api.post(`${wr(projectId)}/${id}/photos/from-daily`, { photoIds, category }),
+  updatePhoto: (projectId: string, id: string, photoId: string, data: { category?: WorkPhotoCategory; caption?: string | null; sortOrder?: number }) =>
+    api.patch(`${wr(projectId)}/${id}/photos/${photoId}`, data),
+  deletePhoto: (projectId: string, id: string, photoId: string) => api.delete(`${wr(projectId)}/${id}/photos/${photoId}`),
+  photoUrl: (projectId: string, id: string, photoId: string) => `/api/projects/${projectId}/work-reports/${id}/photos/${photoId}/file`,
+  pdfUrl: (projectId: string, id: string, mode: "informe" | "avance" | "final" = "informe") => `/api/projects/${projectId}/work-reports/${id}/pdf?mode=${mode}`,
+  finalize: (projectId: string, id: string, concludeProject = false) =>
+    api.post<{ workReport: WorkReport }>(`${wr(projectId)}/${id}/finalize`, { concludeProject }).then((r) => r.data.workReport),
+  enhance: (projectId: string, id: string) =>
+    api.post<{ workReport: WorkReport; changed: string[] }>(`${wr(projectId)}/${id}/enhance`, {}, { timeout: 300000 }).then((r) => r.data),
+  daily: (projectId: string) => api.get<{ daily: DailyInforme[] }>(`${wr(projectId)}/daily`).then((r) => r.data.daily),
+  dailyPdfUrl: (projectId: string, dailyId: string) => `/api/projects/${projectId}/work-reports/daily/${dailyId}/pdf`,
+};
+
+export const ClientContactsApi = {
+  update: (clientId: string, contactId: string, data: Partial<{ name: string; position: string; phone: string; email: string; isPrimary: boolean }>) =>
+    api.patch(`/clients/${clientId}/contacts/${contactId}`, data),
+  remove: (clientId: string, contactId: string) => api.delete(`/clients/${clientId}/contacts/${contactId}`),
+};
 
 export const ClientsApi = {
   list: (q?: string, includeArchived?: boolean) =>
@@ -124,6 +199,9 @@ export const ReportsApi = {
     api.get<{ report: DailyReport | null }>(`/projects/${projectId}/daily-reports/today`).then((r) => r.data.report),
   saveDraft: (projectId: string, data: any) =>
     api.post<{ report: DailyReport }>(`/projects/${projectId}/daily-reports`, data).then((r) => r.data.report),
+  updateDraft: (projectId: string, reportId: string, data: any) =>
+    api.put<{ report: DailyReport }>(`/projects/${projectId}/daily-reports/${reportId}`, data).then((r) => r.data.report),
+  myCorrections: () => api.get<{ reports: PendingCorrection[] }>("/my-reports/corrections").then((r) => r.data.reports),
   submit: (projectId: string, reportId: string, data: any) =>
     api.post<{ report: DailyReport }>(`/projects/${projectId}/daily-reports/${reportId}/submit`, data).then((r) => r.data.report),
   validate: (projectId: string, reportId: string) => api.post(`/projects/${projectId}/daily-reports/${reportId}/validate`),
@@ -215,12 +293,6 @@ export const SearchApi = {
 // ---- PDF ----
 export const PdfApi = {
   dailyUrl: (projectId: string, reportId: string) => `/api/projects/${projectId}/pdf/daily/${reportId}`,
-  executiveUrl: (projectId: string, period: string, ai: boolean) =>
-    `/api/projects/${projectId}/pdf/executive?period=${encodeURIComponent(period)}&ai=${ai}`,
   historicalUrl: (projectId: string, from: string, to: string) =>
     `/api/projects/${projectId}/pdf/historical?from=${from}&to=${to}`,
-  aiPreview: (projectId: string, period?: string) =>
-    api.get<{ summary: string }>(`/projects/${projectId}/pdf/executive/ai-preview`, { params: { period } }).then((r) => r.data.summary),
-  sendToClient: (projectId: string, data: { summary: string; periodLabel: string; recipients: string[] }) =>
-    api.post<{ ok: boolean; sentTo: string[] }>(`/projects/${projectId}/pdf/executive/send`, data).then((r) => r.data),
 };

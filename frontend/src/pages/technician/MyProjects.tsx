@@ -5,6 +5,7 @@ import { SemaphoreBadge, StatusBadge } from "../../components/Semaphore";
 import { useAuth } from "../../auth/AuthContext";
 import { DirectionsButtons } from "../../components/DirectionsButtons";
 import type { Project } from "../../api/types";
+import { formatDateOnly } from "../../utils/dates";
 
 export function MyProjects() {
   const { user } = useAuth();
@@ -20,7 +21,13 @@ export function MyProjects() {
       queryFn: () => ReportsApi.today(p.id),
     })),
   });
-  const pendingToday = activeResponsible.filter((_, i) => todayChecks[i]?.data === null);
+  // Pendiente = sin reporte o con el reporte aún en borrador (un borrador no cuenta como enviado).
+  const pendingToday = activeResponsible.filter((_, i) => {
+    const q = todayChecks[i];
+    return q?.isSuccess && (q.data === null || q.data?.status === "DRAFT");
+  });
+
+  const { data: corrections } = useQuery({ queryKey: ["my-corrections"], queryFn: ReportsApi.myCorrections });
 
   return (
     <div className="space-y-6">
@@ -28,6 +35,28 @@ export function MyProjects() {
         <h1 className="text-2xl font-bold text-slate-800">Mis proyectos</h1>
         <p className="text-sm text-slate-500">Selecciona un proyecto para registrar tu avance del día.</p>
       </div>
+
+      {corrections && corrections.length > 0 && (
+        <div className="rounded-xl border border-red-300 bg-red-50 p-4">
+          <h2 className="mb-1 text-sm font-semibold text-red-900">✏️ Reportes por corregir ({corrections.length})</h2>
+          <p className="mb-3 text-xs text-red-800">Administración te pidió corregir estos reportes. Ábrelos, corrige lo indicado y vuelve a enviarlos.</p>
+          <ul className="space-y-2">
+            {corrections.map((c) => (
+              <li key={c.id} className="flex items-start justify-between gap-3 rounded-lg bg-white/70 p-2 text-sm text-red-900">
+                <div>
+                  <div className="font-medium">
+                    {formatDateOnly(c.reportDate)} · {c.project.name} <span className="text-xs text-red-700">({c.project.code})</span>
+                  </div>
+                  {c.correctionComment && <div className="text-xs text-red-800">Motivo: {c.correctionComment}</div>}
+                </div>
+                <Link to={`/mis-proyectos/${c.projectId}/reportes/${c.id}/corregir`} className="btn-primary whitespace-nowrap px-3 py-1.5 text-xs">
+                  Corregir
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {pendingToday.length > 0 && (
         <div className="rounded-xl border border-amber-300 bg-amber-50 p-4">

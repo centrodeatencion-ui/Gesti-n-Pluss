@@ -34,8 +34,8 @@ export function computeReportScoreEvents(input: ReportScoringInput): ScoreEventD
   events.push({
     points: input.submittedOnTime ? SCORE_WEIGHTS.REPORT_SUBMITTED_ON_TIME : SCORE_WEIGHTS.REPORT_SUBMITTED_LATE,
     reason: input.submittedOnTime
-      ? "Reporte enviado dentro del horario laboral del día."
-      : "Reporte enviado fuera de horario (tarde).",
+      ? "Reporte enviado el mismo día."
+      : "Reporte enviado en un día posterior (tarde).",
   });
 
   if (input.photosCount > 0) {

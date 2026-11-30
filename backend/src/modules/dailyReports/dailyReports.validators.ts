@@ -8,7 +8,13 @@ export const obstacleInputSchema = z.object({
 });
 
 export const saveDraftSchema = z.object({
-  reportDate: z.coerce.date().optional(),
+  // "YYYY-MM-DD" → marcador de solo-fecha (medianoche UTC). Con z.coerce.date() + toBusinessDate
+  // la fecha se corría un día hacia atrás en la zona horaria de Guatemala.
+  reportDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Fecha inválida (use AAAA-MM-DD).")
+    .transform((s) => new Date(`${s}T00:00:00.000Z`))
+    .optional(),
   arrivalAt: z.coerce.date().optional(),
   workStartAt: z.coerce.date(),
   workEndAt: z.coerce.date().optional(),

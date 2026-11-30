@@ -6,6 +6,7 @@ import dailyReportsRoutes from "../dailyReports/dailyReports.routes";
 import obstaclesRoutes from "../obstacles/obstacles.routes";
 import documentsRoutes from "../documents/documents.routes";
 import pdfRoutes from "../pdf/pdf.routes";
+import workReportsRoutes from "../workReports/workReports.routes";
 
 const router = Router();
 
@@ -34,5 +35,6 @@ router.use("/:id/daily-reports", dailyReportsRoutes);
 router.use("/:id/obstacles", obstaclesRoutes);
 router.use("/:id/documents", documentsRoutes);
 router.use("/:id/pdf", pdfRoutes);
+router.use("/:id/work-reports", workReportsRoutes);
 
 export default router;

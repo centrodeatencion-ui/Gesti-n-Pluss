@@ -14,6 +14,8 @@ export const createProjectSchema = z.object({
   notes: z.string().optional(),
   estimatedStartDate: z.coerce.date().optional(),
   estimatedEndDate: z.coerce.date().optional(),
+  reportTemplateKey: z.string().max(60).nullable().optional(),
+  reportTemplateOptions: z.record(z.boolean()).optional(),
   financial: z
     .object({
       quotationNumber: z.string().optional(),
@@ -25,6 +27,9 @@ export const createProjectSchema = z.object({
       notes: z.string().optional(),
     })
     .optional(),
+}).refine((d) => !d.estimatedStartDate || !d.estimatedEndDate || d.estimatedEndDate >= d.estimatedStartDate, {
+  message: "La fecha fin estimada no puede ser anterior a la fecha de inicio estimada.",
+  path: ["estimatedEndDate"],
 });
 
 export const updateProjectSchema = z.object({
@@ -42,6 +47,8 @@ export const updateProjectSchema = z.object({
   estimatedEndDate: z.coerce.date().optional(),
   actualStartDate: z.coerce.date().optional(),
   actualEndDate: z.coerce.date().optional(),
+  reportTemplateKey: z.string().max(60).nullable().optional(),
+  reportTemplateOptions: z.record(z.boolean()).optional(),
 });
 
 export const updateFinancialSchema = z.object({

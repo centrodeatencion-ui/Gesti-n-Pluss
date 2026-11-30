@@ -1,6 +1,9 @@
 import { RequestHandler } from "express";
 import { HttpError } from "../utils/httpError";
-import { verifyAccessToken, AccessTokenPayload } from "../utils/jwt";
+import { AccessTokenPayload } from "../utils/jwt";
+import { env } from "../config/env";
+import { prisma } from "../lib/prisma";
+import { verifyCloudflareAccessToken } from "../lib/cloudflareAccess";
 
 declare global {
   namespace Express {
@@ -10,14 +13,38 @@ declare global {
   }
 }
 
-export const requireAuth: RequestHandler = (req, _res, next) => {
-  const token = req.cookies?.access_token as string | undefined;
-  if (!token) return next(HttpError.unauthorized());
+/**
+ * Autenticación con Cloudflare Access: no hay login ni contraseñas propias. Cloudflare
+ * identifica a la persona (correo) antes de dejarla llegar a la aplicación y adjunta un JWT
+ * firmado a cada petición; aquí se valida ese JWT y se busca al usuario por su correo.
+ * La cuenta debe existir y estar activa en Pluss_Gestión (Administrativo → Usuarios), que es
+ * donde se define su rol.
+ */
+export const requireAuth: RequestHandler = async (req, _res, next) => {
   try {
-    req.user = verifyAccessToken(token);
+    let email: string | null = env.cfAccessDevEmail ? env.cfAccessDevEmail.toLowerCase() : null;
+    if (!email) {
+      const token = req.header("cf-access-jwt-assertion") ?? (req.cookies?.CF_Authorization as string | undefined);
+      email = (await verifyCloudflareAccessToken(token))?.email ?? null;
+    }
+    if (!email) {
+      return next(HttpError.unauthorized("Sesión de Cloudflare no válida o expirada. Ingrese por el dominio de la aplicación."));
+    }
+
+    const user = await prisma.user.findUnique({ where: { email }, select: { id: true, role: true, email: true, active: true, deletedAt: true } });
+    if (!user || !user.active || user.deletedAt) {
+      return next(
+        new HttpError(403, `El correo ${email} no está registrado o está inactivo en Pluss_Gestión. Solicite acceso al administrador.`, {
+          code: "USER_NOT_REGISTERED",
+          email,
+        })
+      );
+    }
+
+    req.user = { sub: user.id, role: user.role, email: user.email };
     next();
-  } catch {
-    next(HttpError.unauthorized("Sesión expirada, inicie sesión nuevamente."));
+  } catch (err) {
+    next(err);
   }
 };
 

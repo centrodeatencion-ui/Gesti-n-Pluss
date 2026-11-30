@@ -31,6 +31,11 @@ export function businessWeekday(d: Date): number {
   return d.getUTCDay();
 }
 
+/** Fecha legible (es-GT) de un marcador de solo-fecha: se formatea en UTC para no correr el día. */
+export function formatBusinessDate(d: Date): string {
+  return d.toLocaleDateString("es-GT", { timeZone: "UTC" });
+}
+
 /** Representación "YYYY-MM-DD" de un marcador de solo-fecha. */
 export function businessDateKey(d: Date): string {
   return d.toISOString().slice(0, 10);

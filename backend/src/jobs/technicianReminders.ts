@@ -4,6 +4,7 @@ import { getMissingReportsToday } from "../modules/dashboard/dashboard.service";
 import { sendEmail } from "../modules/email/email.service";
 import { technicianReminderEmail } from "../modules/email/email.templates";
 import { prisma } from "../lib/prisma";
+import { isPendingEmail } from "../modules/users/users.service";
 
 export async function runTechnicianRemindersOnce(): Promise<{ remindersSent: number }> {
   const missing = await getMissingReportsToday();
@@ -14,8 +15,8 @@ export async function runTechnicianRemindersOnce(): Promise<{ remindersSent: num
 
   let sent = 0;
   for (const item of missing) {
-    const technician = await prisma.user.findUnique({ where: { id: item.technicianId }, select: { email: true, active: true } });
-    if (!technician || !technician.active) continue;
+    const technician = await prisma.user.findUnique({ where: { id: item.technicianId }, select: { email: true, active: true, deletedAt: true } });
+    if (!technician || !technician.active || technician.deletedAt || isPendingEmail(technician.email)) continue;
 
     const { subject, html } = technicianReminderEmail({
       technicianName: item.technicianName,
@@ -32,11 +33,13 @@ export async function runTechnicianRemindersOnce(): Promise<{ remindersSent: num
 }
 
 /**
- * Corre todos los días a las 20:00: recuerda por correo a cada técnico
- * responsable que aún no ha enviado su reporte diario.
+ * Corre todos los días a las 17:30: recuerda por correo a cada técnico
+ * responsable que aún no ha enviado su reporte diario. Debe ejecutarse ANTES
+ * de la verificación de las 19:00 que penaliza el reporte faltante (antes se
+ * enviaba a las 20:00, cuando la penalización ya estaba aplicada).
  */
 export function scheduleTechnicianReminders() {
-  cron.schedule("0 20 * * *", async () => {
+  cron.schedule("30 17 * * *", async () => {
     try {
       await runTechnicianRemindersOnce();
     } catch (err) {

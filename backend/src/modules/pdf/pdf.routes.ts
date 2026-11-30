@@ -5,9 +5,8 @@ import * as controller from "./pdf.controller";
 const router = Router({ mergeParams: true });
 
 router.get("/daily/:reportId", controller.dailyReport);
-router.get("/executive", requireAdminOrManager, controller.executive);
 router.get("/historical", requireAdminOrManager, controller.historical);
-router.get("/executive/ai-preview", requireAdminOrManager, controller.aiSummaryPreview);
-router.post("/executive/send", requireAdminOrManager, controller.sendToClient);
+// 24/11/2026: se retiró el "reporte ejecutivo con IA" (executive, ai-preview, send). Lo reemplazan los
+// informes de avance y final de /work-reports.
 
 export default router;

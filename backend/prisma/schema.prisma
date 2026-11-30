@@ -137,6 +137,8 @@ model User {
   dailyReports          DailyReport[]           @relation("ReportTechnician")
   validatedReports      DailyReport[]           @relation("ReportValidatedBy")
   uploadedPhotos        DailyReportPhoto[]
+  workReportsCreated    WorkReport[]            @relation("WorkReportCreatedBy")
+  workReportPhotos      WorkReportPhoto[]       @relation("WorkReportPhotoUploadedBy")
   reportedObstacles     Obstacle[]              @relation("ObstacleTechnician")
   resolvedObstacles     Obstacle[]              @relation("ObstacleResolvedBy")
   uploadedDocuments     Document[]
@@ -183,6 +185,10 @@ model Client {
   taxId       String?
   address     String?
   notes       String?
+  // res.partner de Odoo del que se importó este cliente (si aplica).
+  odooPartnerId Int?    @unique
+  // Logo del cliente (PNG en STORAGE_ROOT/clients/<id>/), para la portada de los informes.
+  logoPath    String?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
   deletedAt   DateTime?
@@ -251,6 +257,11 @@ model Project {
   status                    ProjectStatus @default(DRAFT)
   accumulatedProgressPercent Decimal      @default(0) @db.Decimal(5, 2)
 
+  // Plantilla de informe elegida al crear el proyecto (clave del catálogo del frontend, p. ej.
+  // "starlink") y sus opciones (p. ej. { "ucg": true }). Guía a técnicos y precarga los informes.
+  reportTemplateKey     String?
+  reportTemplateOptions Json    @default("{}")
+
   createdById String
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
@@ -266,6 +277,7 @@ model Project {
   phases          ProjectPhase[]
   dailyReports    DailyReport[]
   photos          DailyReportPhoto[]
+  workReports     WorkReport[]
   obstacles       Obstacle[]
   documents       Document[]
   statusHistory   ProjectStatusHistory[]
@@ -322,6 +334,10 @@ model ProjectFinancial {
   currency         String   @default("GTQ")
   financialStatus  String?
   notes            String?
+  // Vínculo con el presupuesto (sale.order) de Odoo. Odoo es el dueño del dato comercial;
+  // aquí se guarda una copia derivada que se refresca al sincronizar.
+  odooOrderId      Int?     @unique
+  odooSyncedAt     DateTime?
   updatedAt        DateTime @updatedAt
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
@@ -464,6 +480,76 @@ model DailyReportPhoto {
 
   @@index([dailyReportId])
   @@index([projectId])
+}
+
+// -------------------------------------------------------------------------
+// Informes de trabajo (entregable al cliente, con fotos de antes/durante/después)
+// Los inicia administración o gerencia; es distinto del reporte diario del técnico.
+// -------------------------------------------------------------------------
+
+enum WorkReportStatus {
+  DRAFT
+  FINAL
+}
+
+model WorkReport {
+  id                 String           @id @default(cuid())
+  // Correlativo legible para el cliente (INF-000001): secuencia de PostgreSQL, nunca MAX+1.
+  number             Int              @unique @default(autoincrement())
+  projectId          String
+  title              String           // p. ej. "Trabajos de mantenimiento preventivo"
+  site               String?          // p. ej. "Agencia C.C. Los Altos Totonicapán"
+  serviceName        String?          // p. ej. "Mantenimiento de red entorno tecnológico"
+  leaderName         String?
+  leaderArea         String?          // p. ej. "Redes y Telecomunicaciones"
+  contractor         String           @default("PLUS SERVICE")
+  startDate          DateTime         @db.Date
+  endDate            DateTime?        @db.Date
+  worksDone          String           // una actividad por línea
+  referenceTitle     String?
+  referenceText      String?
+  observations       String?
+  // Personal que trabajó: [{ "name": "...", "role": "..." }]. Se propone desde las asignaciones
+  // del proyecto y se puede editar (agregar personal externo, quitar a alguien).
+  staff              Json             @default("[]")
+  conclusions        String?
+  // Plantilla con que se armó el informe (referencia; el contenido ya quedó copiado en los campos).
+  templateKey        String?
+  // Detalle técnico de la instalación: [{ "label": "Velocidad alcanzada", "value": "400 Mbps" }].
+  technicalData      Json             @default("[]")
+  // Esquema de la solución por niveles: [[{ "title": "...", "detail": "..." }], [...]].
+  architecture       Json             @default("[]")
+  // Se llena al generar el informe final (cierre formal de los trabajos).
+  closedAt           DateTime?
+  status             WorkReportStatus @default(DRAFT)
+  createdById        String
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  deletedAt          DateTime?
+
+  project   Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdBy User              @relation("WorkReportCreatedBy", fields: [createdById], references: [id])
+  photos    WorkReportPhoto[]
+
+  @@index([projectId])
+}
+
+model WorkReportPhoto {
+  id           String        @id @default(cuid())
+  workReportId String
+  filePath     String
+  fileName     String
+  sizeBytes    Int
+  category     PhotoCategory @default(DURANTE)
+  caption      String?
+  sortOrder    Int           @default(0)
+  uploadedById String
+  createdAt    DateTime      @default(now())
+
+  workReport WorkReport @relation(fields: [workReportId], references: [id], onDelete: Cascade)
+  uploadedBy User       @relation("WorkReportPhotoUploadedBy", fields: [uploadedById], references: [id])
+
+  @@index([workReportId])
 }
 
 // -------------------------------------------------------------------------

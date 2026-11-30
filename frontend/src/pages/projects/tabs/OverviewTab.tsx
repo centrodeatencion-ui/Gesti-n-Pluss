@@ -6,6 +6,7 @@ import { ProjectsApi } from "../../../api/resources";
 import { apiErrorMessage } from "../../../api/client";
 import { parseCoordinatesInput } from "../../../utils/mapLinks";
 import { DirectionsButtons } from "../../../components/DirectionsButtons";
+import { formatDateOnly } from "../../../utils/dates";
 
 export function OverviewTab({ project, canEdit }: { project: Project; canEdit?: boolean }) {
   const qc = useQueryClient();
@@ -132,9 +133,9 @@ export function OverviewTab({ project, canEdit }: { project: Project; canEdit?: 
               <dt className="text-slate-500">Ubicación del sitio</dt>
               <dd>{project.locationAddress ?? "—"}</dd>
               <dt className="text-slate-500">Fecha inicio estimada</dt>
-              <dd>{formatDate(project.estimatedStartDate)}</dd>
+              <dd>{formatDateOnly(project.estimatedStartDate)}</dd>
               <dt className="text-slate-500">Fecha fin estimada</dt>
-              <dd>{formatDate(project.estimatedEndDate)}</dd>
+              <dd>{formatDateOnly(project.estimatedEndDate)}</dd>
               <dt className="text-slate-500">Inicio real</dt>
               <dd>{formatDate(project.actualStartDate)}</dd>
             </dl>

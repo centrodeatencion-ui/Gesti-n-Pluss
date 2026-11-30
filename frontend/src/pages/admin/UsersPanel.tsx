@@ -9,21 +9,21 @@ export function UsersPanel() {
   const { data: users } = useQuery({ queryKey: ["users"], queryFn: () => UsersApi.list() });
   const [form, setForm] = useState({ name: "", email: "", phone: "", dpi: "", role: "TECHNICIAN" });
   const [error, setError] = useState<string | null>(null);
-  const [lastTempPassword, setLastTempPassword] = useState<{ email: string; password: string; emailIsPending: boolean } | null>(null);
+  const [lastCreated, setLastCreated] = useState<{ email: string; emailIsPending: boolean } | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState({ email: "", phone: "", dpi: "" });
 
   async function createUser() {
     setError(null);
     try {
-      const { user, temporaryPassword, emailIsPending } = await UsersApi.create({
+      const { user, emailIsPending } = await UsersApi.create({
         name: form.name,
         email: form.email || undefined,
         phone: form.phone || undefined,
         dpi: form.dpi || undefined,
         role: form.role,
       });
-      setLastTempPassword({ email: user.email, password: temporaryPassword, emailIsPending });
+      setLastCreated({ email: user.email, emailIsPending });
       setForm({ name: "", email: "", phone: "", dpi: "", role: "TECHNICIAN" });
       qc.invalidateQueries({ queryKey: ["users"] });
     } catch (err) {
@@ -32,13 +32,13 @@ export function UsersPanel() {
   }
 
   async function toggleActive(id: string, active: boolean) {
-    await UsersApi.update(id, { active: !active });
-    qc.invalidateQueries({ queryKey: ["users"] });
-  }
-
-  async function resetPassword(id: string, email: string) {
-    const { temporaryPassword } = await UsersApi.resetPassword(id);
-    setLastTempPassword({ email, password: temporaryPassword, emailIsPending: isPendingEmail(email) });
+    setError(null);
+    try {
+      await UsersApi.update(id, { active: !active });
+      qc.invalidateQueries({ queryKey: ["users"] });
+    } catch (err) {
+      setError(apiErrorMessage(err));
+    }
   }
 
   function startEdit(u: User) {
@@ -77,8 +77,9 @@ export function UsersPanel() {
           </select>
         </div>
         <p className="text-xs text-slate-400">
-          Si aún no tienes el correo o teléfono, déjalos en blanco (indica al menos el DPI) — puedes completarlos después desde
-          la tabla de abajo.
+          El acceso es con Cloudflare: la persona entra con este mismo correo y recibe un código de verificación, sin contraseña.
+          El correo también debe estar permitido en la política de Cloudflare Access. Si aún no tienes el correo o teléfono,
+          déjalos en blanco (indica al menos el DPI) — puedes completarlos después desde la tabla de abajo.
         </p>
         {error && <p className="text-sm text-red-600">{error}</p>}
         <button className="btn-primary" onClick={createUser}>
@@ -86,13 +87,14 @@ export function UsersPanel() {
         </button>
       </div>
 
-      {lastTempPassword && (
+      {lastCreated && (
         <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
-          Contraseña temporal para <b>{lastTempPassword.email}</b>: <code>{lastTempPassword.password}</code> (debe cambiarla en su primer inicio de sesión).
-          {lastTempPassword.emailIsPending && (
-            <p className="mt-1 text-xs">
-              ⚠️ Se generó un correo temporal porque aún no se registró uno real. Complétalo en la tabla cuando lo tengas.
-            </p>
+          {lastCreated.emailIsPending ? (
+            <>⚠️ Usuario creado con un correo temporal: <b>no podrá ingresar</b> hasta que registres su correo real en la tabla.</>
+          ) : (
+            <>
+              Usuario creado. Podrá ingresar con <b>{lastCreated.email}</b> (código de verificación de Cloudflare).
+            </>
           )}
         </div>
       )}
@@ -141,7 +143,12 @@ export function UsersPanel() {
                     <td>{u.dpi ?? <span className="text-slate-400">—</span>}</td>
                     <td>
                       {isPendingEmail(u.email) ? (
-                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-700">Correo pendiente</span>
+                        <span
+                          className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-700"
+                          title="Sin correo real no puede ingresar a la aplicación"
+                        >
+                          Correo pendiente — sin acceso
+                        </span>
                       ) : (
                         u.email
                       )}
@@ -152,9 +159,6 @@ export function UsersPanel() {
                     <td className="space-x-2 text-right whitespace-nowrap">
                       <button className="text-xs text-slate-600 hover:underline" onClick={() => startEdit(u)}>
                         Editar contacto
-                      </button>
-                      <button className="text-xs text-brand-600 hover:underline" onClick={() => resetPassword(u.id, u.email)}>
-                        Resetear contraseña
                       </button>
                       <button className="text-xs text-slate-500 hover:underline" onClick={() => toggleActive(u.id, !!u.active)}>
                         {u.active ? "Desactivar" : "Activar"}

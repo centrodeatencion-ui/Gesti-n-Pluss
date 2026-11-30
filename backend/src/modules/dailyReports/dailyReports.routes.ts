@@ -11,6 +11,7 @@ router.get("/:reportId", controller.get);
 router.get("/photos/:photoId/file", controller.getPhotoFile);
 
 router.post("/", requireRole("TECHNICIAN"), controller.saveDraft);
+router.put("/:reportId", requireRole("TECHNICIAN"), controller.updateDraft);
 router.post("/:reportId/submit", requireRole("TECHNICIAN"), controller.submit);
 router.post("/:reportId/validate", requireAdminOrManager, controller.validate);
 router.post("/:reportId/request-correction", requireAdminOrManager, controller.requestCorrection);

@@ -22,5 +22,11 @@ export const updateUserSchema = z.object({
   active: z.boolean().optional(),
 });
 
+export const userFiltersSchema = z.object({
+  role: z.enum(["ADMIN", "TECHNICIAN", "MANAGER"]).optional(),
+  active: z.enum(["true", "false"]).optional(),
+  q: z.string().optional(),
+});
+
 /** Dominio usado para generar un correo temporal cuando aún no se cuenta con uno real. */
 export const PENDING_EMAIL_DOMAIN = "pendiente.plusservicegt.com";

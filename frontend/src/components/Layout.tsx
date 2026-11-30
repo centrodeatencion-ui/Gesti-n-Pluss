@@ -63,7 +63,7 @@ export function Layout() {
               <div className="text-sm font-medium text-slate-800">{user.name}</div>
               <div className="text-xs text-slate-500">{roleLabel(user.role)}</div>
             </div>
-            <button onClick={() => logout().then(() => navigate("/login"))} className="rounded-lg border px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-100">
+            <button onClick={() => logout()} className="rounded-lg border px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-100">
               Salir
             </button>
           </div>

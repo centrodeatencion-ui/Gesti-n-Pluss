@@ -2,7 +2,7 @@ import cron from "node-cron";
 import { prisma } from "../lib/prisma";
 import { logger } from "../lib/logger";
 import { getMissingReportsToday } from "../modules/dashboard/dashboard.service";
-import { getProjectSemaphore } from "../modules/projects/runtime.service";
+import { getProjectSemaphore, loadSemaphoreContext } from "../modules/projects/runtime.service";
 import { sendEmail } from "../modules/email/email.service";
 import { dailyAdminAlertEmail } from "../modules/email/email.templates";
 
@@ -13,8 +13,9 @@ async function getRedProjects() {
   });
 
   const redProjects: { projectId: string; projectName: string; projectCode: string; reasons: string[] }[] = [];
+  const semaphoreContext = await loadSemaphoreContext();
   for (const project of activeProjects) {
-    const semaphore = await getProjectSemaphore(project.id);
+    const semaphore = await getProjectSemaphore(project.id, semaphoreContext);
     if (semaphore.color === "RED") {
       redProjects.push({ projectId: project.id, projectName: project.name, projectCode: project.code, reasons: semaphore.reasons });
     }

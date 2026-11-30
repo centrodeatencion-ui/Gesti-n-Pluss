@@ -1,6 +1,5 @@
 import "dotenv/config";
 import { PrismaClient } from "@prisma/client";
-import bcrypt from "bcryptjs";
 
 const prisma = new PrismaClient();
 
@@ -80,22 +79,17 @@ async function main() {
   const anyUser = await prisma.user.findFirst();
   if (!anyUser) {
     const adminEmail = (process.env.ADMIN_EMAIL ?? "centrodeatencion@plusservicegt.com").toLowerCase();
-    const adminPassword = process.env.ADMIN_INITIAL_PASSWORD;
-    if (!adminPassword) {
-      console.warn("ADMIN_INITIAL_PASSWORD no está definido; no se creará el administrador inicial en el seed.");
-    } else {
-      const passwordHash = await bcrypt.hash(adminPassword, 12);
-      await prisma.user.create({
-        data: {
-          email: adminEmail,
-          name: process.env.ADMIN_NAME ?? "Administrador",
-          role: "ADMIN",
-          passwordHash,
-          mustChangePassword: true,
-        },
-      });
-      console.log(`Administrador inicial creado: ${adminEmail}`);
-    }
+    // Sin contraseña: el acceso se autentica con Cloudflare Access usando este correo.
+    await prisma.user.create({
+      data: {
+        email: adminEmail,
+        name: process.env.ADMIN_NAME ?? "Administrador",
+        role: "ADMIN",
+        passwordHash: "",
+        mustChangePassword: false,
+      },
+    });
+    console.log(`Administrador inicial creado: ${adminEmail}`);
   }
 
   console.log("Sembrando configuración por defecto...");

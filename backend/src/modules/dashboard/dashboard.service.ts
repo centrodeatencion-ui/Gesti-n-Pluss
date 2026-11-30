@@ -1,5 +1,5 @@
 import { prisma } from "../../lib/prisma";
-import { getProjectSemaphore, isWorkingDay } from "../projects/runtime.service";
+import { getProjectSemaphore, isWorkingDay, loadSemaphoreContext, DELIVERED_REPORT_STATUSES } from "../projects/runtime.service";
 import { toBusinessDate, addBusinessDays, businessDateKey } from "../../utils/businessDate";
 
 export async function getSummary() {
@@ -9,17 +9,18 @@ export async function getSummary() {
     prisma.project.count({ where: { deletedAt: null, status: "PAUSED" } }),
     prisma.project.count({ where: { deletedAt: null, status: "FINISHED" } }),
     prisma.project.count({ where: { deletedAt: null, status: "CANCELLED" } }),
-    prisma.obstacle.count({ where: { status: { in: ["OPEN", "IN_PROGRESS"] } } }),
-    prisma.user.count({ where: { role: "TECHNICIAN", active: true } }),
+    prisma.obstacle.count({ where: { status: { in: ["OPEN", "IN_PROGRESS"] }, project: { deletedAt: null } } }),
+    prisma.user.count({ where: { role: "TECHNICIAN", active: true, deletedAt: null } }),
   ]);
 
   const activeProjects = await prisma.project.findMany({ where: { deletedAt: null, status: "ACTIVE" }, select: { id: true, accumulatedProgressPercent: true } });
 
+  const semaphoreContext = await loadSemaphoreContext();
   let redCount = 0;
   let yellowCount = 0;
   let progressSum = 0;
   for (const p of activeProjects) {
-    const semaphore = await getProjectSemaphore(p.id);
+    const semaphore = await getProjectSemaphore(p.id, semaphoreContext);
     if (semaphore.color === "RED") redCount += 1;
     if (semaphore.color === "YELLOW") yellowCount += 1;
     progressSum += Number(p.accumulatedProgressPercent);
@@ -44,7 +45,9 @@ export async function getSummary() {
 
 /**
  * Detecta proyectos activos, con técnico responsable asignado, en día laboral,
- * que no cuentan con reporte diario para hoy. No incluye proyectos pausados.
+ * que no cuentan con reporte diario ENVIADO para hoy (un borrador no cuenta: antes
+ * bastaba con guardar un borrador para evitar la alerta y la penalización).
+ * No incluye proyectos pausados.
  */
 export async function getMissingReportsToday() {
   const dateOnly = toBusinessDate(new Date());
@@ -67,9 +70,10 @@ export async function getMissingReportsToday() {
       where: {
         projectId_technicianId_reportDate: { projectId: project.id, technicianId: responsible.userId, reportDate: dateOnly },
       },
+      select: { status: true },
     });
 
-    if (!report) {
+    if (!report || !(DELIVERED_REPORT_STATUSES as readonly string[]).includes(report.status)) {
       results.push({
         projectId: project.id,
         projectName: project.name,
@@ -112,7 +116,7 @@ export async function getAnalytics(reportsTimelineDays = 14) {
         status: { not: "DRAFT" },
         reportDate: { gte: addBusinessDays(toBusinessDate(new Date()), -(reportsTimelineDays - 1)) },
       },
-      select: { reportDate: true, technicianId: true, dailyProgressPercent: true, workEndAt: true },
+      select: { reportDate: true, technicianId: true, dailyProgressPercent: true, submittedAt: true },
     }),
     prisma.technicianScoreEvent.groupBy({ by: ["userId"], _sum: { points: true } }),
     prisma.technicianScoreEvent.groupBy({ by: ["userId"], where: { monthKey: monthKeyOf(new Date()) }, _sum: { points: true } }),
@@ -125,8 +129,9 @@ export async function getAnalytics(reportsTimelineDays = 14) {
   // Semáforo de proyectos activos
   const activeProjects = projects.filter((p) => p.status === "ACTIVE");
   const semaphoreCounts = { GREEN: 0, YELLOW: 0, RED: 0 };
+  const semaphoreContext = await loadSemaphoreContext();
   for (const p of activeProjects) {
-    const semaphore = await getProjectSemaphore(p.id);
+    const semaphore = await getProjectSemaphore(p.id, semaphoreContext);
     if (semaphore.color) semaphoreCounts[semaphore.color] += 1;
   }
   const semaphoreDistribution = [
@@ -169,7 +174,8 @@ export async function getAnalytics(reportsTimelineDays = 14) {
     const avgDailyProgress = reports.length
       ? Math.round((reports.reduce((sum, r) => sum + Number(r.dailyProgressPercent), 0) / reports.length) * 100) / 100
       : 0;
-    const onTime = reports.filter((r) => r.workEndAt && r.workEndAt.getHours() <= 18).length;
+    // Mismo criterio que la puntuación: enviado el mismo día que reporta.
+    const onTime = reports.filter((r) => r.submittedAt && toBusinessDate(r.submittedAt).getTime() === r.reportDate.getTime()).length;
     const onTimeRate = reports.length ? Math.round((onTime / reports.length) * 100) : 0;
     return {
       technicianId: t.id,

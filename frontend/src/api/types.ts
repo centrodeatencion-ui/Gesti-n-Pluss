@@ -8,7 +8,6 @@ export interface User {
   dpi?: string | null;
   role: Role;
   active?: boolean;
-  mustChangePassword?: boolean;
   lastLoginAt?: string | null;
 }
 
@@ -19,8 +18,83 @@ export interface Client {
   taxId?: string | null;
   address?: string | null;
   notes?: string | null;
+  logoPath?: string | null;
+  updatedAt?: string;
   contacts: ClientContact[];
   deletedAt?: string | null;
+}
+
+export type WorkPhotoCategory = "ANTES" | "DURANTE" | "DESPUES";
+
+export interface StaffMember {
+  name: string;
+  role: string;
+}
+
+export interface StaffOption extends StaffMember {
+  userId: string;
+  active: boolean;
+}
+
+export type ImproveKind = "observations" | "worksDone" | "reference" | "captions" | "generic";
+
+export interface WorkReportPhoto {
+  id: string;
+  fileName: string;
+  category: WorkPhotoCategory;
+  caption: string | null;
+  sortOrder: number;
+  createdAt: string;
+}
+
+export interface DailyInforme {
+  id: string;
+  reportDate: string;
+  status: "DRAFT" | "SUBMITTED" | "VALIDATED" | "CLOSED" | string;
+  dailyProgressPercent: string | number;
+  accumulatedProgressPercent: string | number;
+  activities: string;
+  submittedAt: string | null;
+  technician: { id: string; name: string };
+  _count: { photos: number };
+}
+
+export interface WorkReport {
+  id: string;
+  number?: number;
+  conclusions?: string | null;
+  closedAt?: string | null;
+  projectId: string;
+  title: string;
+  site: string | null;
+  serviceName: string | null;
+  leaderName: string | null;
+  leaderArea: string | null;
+  contractor: string;
+  startDate: string;
+  endDate: string | null;
+  worksDone: string;
+  referenceTitle: string | null;
+  referenceText: string | null;
+  observations: string | null;
+  staff: StaffMember[];
+  templateKey?: string | null;
+  technicalData?: { label: string; value: string; hint?: string }[];
+  architecture?: { title: string; detail: string }[][];
+  status: "DRAFT" | "FINAL";
+  createdBy: { id: string; name: string };
+  createdAt: string;
+  updatedAt: string;
+  photos?: WorkReportPhoto[];
+  _count?: { photos: number };
+}
+
+export interface DailyPhotoOption {
+  id: string;
+  category: string;
+  description: string | null;
+  createdAt: string;
+  dailyReport: { reportDate: string; technician: { name: string } };
 }
 
 export interface ClientContact {
@@ -82,6 +156,8 @@ export interface Project {
   financial?: ProjectFinancial | null;
   semaphore?: Semaphore;
   deletedAt?: string | null;
+  reportTemplateKey?: string | null;
+  reportTemplateOptions?: Record<string, boolean> | null;
 }
 
 export interface ProjectFinancial {
@@ -92,6 +168,47 @@ export interface ProjectFinancial {
   currency: string;
   financialStatus?: string | null;
   notes?: string | null;
+  odooOrderId?: number | null;
+  odooSyncedAt?: string | null;
+}
+
+export interface OdooStatus {
+  configured: boolean;
+  connected: boolean;
+  database: string | null;
+  quotations?: number;
+  error?: string;
+}
+
+export interface OdooQuotation {
+  id: number;
+  number: string;
+  partnerId: number | null;
+  partnerName: string | null;
+  amountUntaxed: number;
+  amountTax: number;
+  amountTotal: number;
+  currency: string;
+  state: "draft" | "sent" | "sale" | "cancel" | string;
+  stateLabel: string;
+  dateOrder: string | null;
+  validityDate: string | null;
+  salesperson: string | null;
+  customerRef: string | null;
+  odooUrl: string | null;
+  project: { id: string; code: string; name: string } | null;
+}
+
+export interface OdooQuotationLine {
+  id: number;
+  kind: "product" | "line_section" | "line_note" | string;
+  description: string;
+  product: string | null;
+  quantity: number;
+  unitPrice: number;
+  discount: number;
+  subtotal: number;
+  total: number;
 }
 
 export interface Phase {
@@ -145,6 +262,16 @@ export interface DailyReport {
   validatedBy?: { id: string; name: string } | null;
   photos: DailyReportPhoto[];
   obstacles: Obstacle[];
+}
+
+/** Reporte del técnico devuelto para corrección (ver /api/my-reports/corrections). */
+export interface PendingCorrection {
+  id: string;
+  projectId: string;
+  reportDate: string;
+  correctionComment?: string | null;
+  updatedAt: string;
+  project: { id: string; name: string; code: string };
 }
 
 export type ObstacleStatus = "OPEN" | "IN_PROGRESS" | "RESOLVED" | "CLOSED";

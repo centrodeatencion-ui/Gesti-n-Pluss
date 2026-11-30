@@ -1,9 +1,7 @@
 import { Navigate, Route, Routes } from "react-router-dom";
 import { useAuth } from "./auth/AuthContext";
 import { Layout } from "./components/Layout";
-import { Login } from "./pages/Login";
-import { ForgotPassword } from "./pages/ForgotPassword";
-import { ChangePassword } from "./pages/ChangePassword";
+import { AccessProblem } from "./pages/AccessProblem";
 import { Dashboard } from "./pages/Dashboard";
 import { ProjectsList } from "./pages/projects/ProjectsList";
 import { ProjectCreate } from "./pages/projects/ProjectCreate";
@@ -16,10 +14,9 @@ import { DailyReportForm } from "./pages/technician/DailyReportForm";
 import type { Role } from "./api/types";
 
 function ProtectedRoute({ roles, children }: { roles?: Role[]; children: JSX.Element }) {
-  const { user, loading } = useAuth();
+  const { user, loading, problem } = useAuth();
   if (loading) return <FullScreenLoader />;
-  if (!user) return <Navigate to="/login" replace />;
-  if (user.mustChangePassword) return <Navigate to="/cambiar-password" replace />;
+  if (!user) return <AccessProblem problem={problem} />;
   if (roles && !roles.includes(user.role)) return <Navigate to="/" replace />;
   return children;
 }
@@ -29,10 +26,9 @@ function FullScreenLoader() {
 }
 
 function HomeRedirect() {
-  const { user, loading } = useAuth();
+  const { user, loading, problem } = useAuth();
   if (loading) return <FullScreenLoader />;
-  if (!user) return <Navigate to="/login" replace />;
-  if (user.mustChangePassword) return <Navigate to="/cambiar-password" replace />;
+  if (!user) return <AccessProblem problem={problem} />;
   if (user.role === "TECHNICIAN") return <Navigate to="/mis-proyectos" replace />;
   return <Navigate to="/dashboard" replace />;
 }
@@ -40,16 +36,6 @@ function HomeRedirect() {
 export default function App() {
   return (
     <Routes>
-      <Route path="/login" element={<Login />} />
-      <Route path="/olvide-password" element={<ForgotPassword />} />
-      <Route
-        path="/cambiar-password"
-        element={
-          <ProtectedRouteNoPasswordGate>
-            <ChangePassword />
-          </ProtectedRouteNoPasswordGate>
-        }
-      />
       <Route element={<Layout />}>
         <Route path="/" element={<HomeRedirect />} />
         <Route
@@ -117,6 +103,14 @@ export default function App() {
           }
         />
         <Route
+          path="/mis-proyectos/:id/reportes/:reportId/corregir"
+          element={
+            <ProtectedRoute roles={["TECHNICIAN"]}>
+              <DailyReportForm />
+            </ProtectedRoute>
+          }
+        />
+        <Route
           path="/mis-proyectos/:id/avance"
           element={
             <ProtectedRoute roles={["TECHNICIAN"]}>
@@ -128,11 +122,4 @@ export default function App() {
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
-}
-
-function ProtectedRouteNoPasswordGate({ children }: { children: JSX.Element }) {
-  const { user, loading } = useAuth();
-  if (loading) return <FullScreenLoader />;
-  if (!user) return <Navigate to="/login" replace />;
-  return children;
 }

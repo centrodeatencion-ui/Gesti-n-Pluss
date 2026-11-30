@@ -37,6 +37,7 @@ export async function listProjectPhases(projectId: string) {
 }
 
 export async function applyTemplate(projectId: string, templateId: string) {
+  await assertProjectExists(projectId);
   const template = await prisma.phaseTemplate.findUnique({ where: { id: templateId }, include: { items: true } });
   if (!template) throw HttpError.notFound("Plantilla de fases no encontrada.");
 
@@ -61,7 +62,26 @@ export async function applyTemplate(projectId: string, templateId: string) {
   );
 }
 
+/** La suma de los porcentajes de las fases de un proyecto no puede superar el 100 %. */
+async function assertPercentBudget(projectId: string, newPercent: number, excludePhaseId?: string) {
+  const agg = await prisma.projectPhase.aggregate({
+    where: { projectId, id: excludePhaseId ? { not: excludePhaseId } : undefined },
+    _sum: { percent: true },
+  });
+  const others = Number(agg._sum.percent ?? 0);
+  if (others + newPercent > 100.0001) {
+    throw HttpError.badRequest(`La suma de porcentajes de las fases superaría el 100 % (las demás fases ya suman ${others} %).`);
+  }
+}
+
+async function assertProjectExists(projectId: string) {
+  const project = await prisma.project.findUnique({ where: { id: projectId }, select: { deletedAt: true } });
+  if (!project || project.deletedAt) throw HttpError.notFound("Proyecto no encontrado.");
+}
+
 export async function createPhase(projectId: string, input: CreatePhaseInput) {
+  await assertProjectExists(projectId);
+  await assertPercentBudget(projectId, input.percent);
   return prisma.projectPhase.create({
     data: {
       projectId,
@@ -78,13 +98,18 @@ export async function createPhase(projectId: string, input: CreatePhaseInput) {
 export async function updatePhase(projectId: string, phaseId: string, input: UpdatePhaseInput) {
   const phase = await prisma.projectPhase.findUnique({ where: { id: phaseId } });
   if (!phase || phase.projectId !== projectId) throw HttpError.notFound("Fase no encontrada.");
+  if (input.percent !== undefined) await assertPercentBudget(projectId, input.percent, phaseId);
+
+  // Fecha real: se fija al completar; si la fase deja de estar completada, se limpia.
+  let actualDate = input.actualDate;
+  if (actualDate === undefined && input.status) {
+    if (input.status === "COMPLETED" && phase.status !== "COMPLETED") actualDate = new Date();
+    else if (input.status !== "COMPLETED" && phase.status === "COMPLETED") actualDate = null;
+  }
 
   const updated = await prisma.projectPhase.update({
     where: { id: phaseId },
-    data: {
-      ...input,
-      actualDate: input.status === "COMPLETED" && !input.actualDate ? new Date() : input.actualDate,
-    },
+    data: { ...input, actualDate },
   });
 
   if (input.status === "COMPLETED" && phase.status !== "COMPLETED") {

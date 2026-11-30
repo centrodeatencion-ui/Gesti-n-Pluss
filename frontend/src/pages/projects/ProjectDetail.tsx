@@ -13,6 +13,7 @@ import { ObstaclesTab } from "./tabs/ObstaclesTab";
 import { FinanceTab } from "./tabs/FinanceTab";
 import { HistoryTab } from "./tabs/HistoryTab";
 import { PdfTab } from "./tabs/PdfTab";
+import { WorkReportsTab } from "./tabs/WorkReportsTab";
 
 const TABS = [
   "Resumen",
@@ -24,6 +25,7 @@ const TABS = [
   "Obstáculos",
   "Finanzas",
   "Historial",
+  "Informes",
   "Reportes PDF",
 ] as const;
 
@@ -40,6 +42,8 @@ export function ProjectDetail() {
   if (isLoading || !project) return <p className="text-slate-400">Cargando proyecto…</p>;
 
   const canCoordinate = user?.role === "ADMIN" || user?.role === "MANAGER";
+  // Finanzas es solo de administración y gerencia. En Informes el técnico solo ve y genera sus
+  // informes del día (la pestaña se adapta al rol).
   const visibleTabs = TABS.filter((t) => t !== "Finanzas" || user?.role !== "TECHNICIAN");
 
   const projectId = project.id;
@@ -150,6 +154,7 @@ export function ProjectDetail() {
       {tab === "Obstáculos" && <ObstaclesTab projectId={project.id} />}
       {tab === "Finanzas" && <FinanceTab project={project} />}
       {tab === "Historial" && <HistoryTab projectId={project.id} />}
+      {tab === "Informes" && <WorkReportsTab project={project} />}
       {tab === "Reportes PDF" && <PdfTab project={project} />}
     </div>
   );

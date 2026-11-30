@@ -4,6 +4,7 @@ import { asyncHandler, HttpError } from "../../utils/httpError";
 import { assertProjectAccess } from "../projects/access";
 import { recordAudit } from "../audit/audit.service";
 import * as service from "./pdf.service";
+import { toBusinessDate } from "../../utils/businessDate";
 
 function sendPdf(res: Response, buffer: Buffer, fileName: string) {
   res.setHeader("Content-Type", "application/pdf");
@@ -29,11 +30,13 @@ export const executive = asyncHandler(async (req: Request, res: Response) => {
 
 export const historical = asyncHandler(async (req: Request, res: Response) => {
   await assertProjectAccess(req.user!, req.params.id);
-  const from = req.query.from ? new Date(req.query.from as string) : new Date(0);
-  const to = req.query.to ? new Date(req.query.to as string) : new Date();
-  if (from > to) throw HttpError.badRequest("La fecha inicial debe ser anterior a la fecha final.");
-  const periodLabel = `${from.toLocaleDateString("es-GT")} — ${to.toLocaleDateString("es-GT")}`;
-  const buffer = await service.buildHistoricalReportPdf(req.params.id, from, to, periodLabel);
+  // from/to llegan como "YYYY-MM-DD" (medianoche UTC), igual que reportDate.
+  const from = req.query.from ? new Date(req.query.from as string) : null;
+  const to = req.query.to ? new Date(req.query.to as string) : toBusinessDate(new Date());
+  if ((from && isNaN(from.getTime())) || isNaN(to.getTime())) throw HttpError.badRequest("Fechas inválidas.");
+  if (from && from > to) throw HttpError.badRequest("La fecha inicial debe ser anterior a la fecha final.");
+  const periodLabel = `${from ? service.formatBusinessDate(from) : "Desde el inicio"} — ${service.formatBusinessDate(to)}`;
+  const buffer = await service.buildHistoricalReportPdf(req.params.id, from ?? new Date(0), to, periodLabel);
   await recordAudit({ userId: req.user!.sub, action: "GENERATE_REPORT", resourceType: "Project", resourceId: req.params.id, ipAddress: req.ip, metadata: { type: "historical" } });
   sendPdf(res, buffer, `historial-${req.params.id}.pdf`);
 });

@@ -22,6 +22,7 @@ export const activity = asyncHandler(async (_req: Request, res: Response) => {
 });
 
 export const analytics = asyncHandler(async (req: Request, res: Response) => {
-  const days = req.query.days ? Math.min(Math.max(Number(req.query.days), 7), 90) : 14;
+  const requested = Number(req.query.days);
+  const days = Number.isFinite(requested) && requested > 0 ? Math.min(Math.max(Math.round(requested), 7), 90) : 14;
   res.json(await service.getAnalytics(days));
 });
