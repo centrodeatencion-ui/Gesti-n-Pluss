@@ -13,7 +13,7 @@ import { equipmentListSchema, filledEquipment, mergeEquipment, readEquipment, sy
 import { esc } from "../pdf/pdf.templates";
 import { sendEmail, notifyUser } from "../notifications/notifications.service";
 import { clientContact, dateOnly, finishPdf, loadProject, longDateTime } from "../workReports/workReports.pdf";
-import { actTemplate, ActPdfData, AnnexData } from "./deliveryActs.template";
+import { ACT_FIT_PAGE, actTemplate, ActPdfData, AnnexData } from "./deliveryActs.template";
 import { physicalSignedAt, physicalSignNote, scanToPdf, type PhysicalSignInput } from "./physicalSign";
 
 // ---------------------------------------------------------------------------
@@ -465,7 +465,7 @@ async function buildPdf(act: ActRow, evidence: [string, string][] | null, opts: 
     // Para firma física se imprime limpio: sin la marca de agua "PENDIENTE DE FIRMA".
     draft: !opts.forPrint && act.status !== "SIGNED",
   };
-  return finishPdf(await renderHtmlToPdf(actTemplate(data), { cssPageMargins: true }), actNumber(act.number), { cover: false });
+  return finishPdf(await renderHtmlToPdf(actTemplate(data), { cssPageMargins: true, fitPage: ACT_FIT_PAGE }), actNumber(act.number), { cover: false });
 }
 
 function fileName(act: { number: number }, signed: boolean, forPrint = false) {

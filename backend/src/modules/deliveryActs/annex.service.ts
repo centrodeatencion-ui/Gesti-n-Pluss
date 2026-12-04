@@ -11,7 +11,7 @@ import { renderHtmlToPdf } from "../../lib/pdfRenderer";
 import { esc } from "../pdf/pdf.templates";
 import { sendEmail, notifyUser } from "../notifications/notifications.service";
 import { finishPdf, longDateTime } from "../workReports/workReports.pdf";
-import { annexOnlyTemplate, ActPdfData, AnnexData } from "./deliveryActs.template";
+import { ACT_FIT_PAGE, annexOnlyTemplate, ActPdfData, AnnexData } from "./deliveryActs.template";
 import {
   annexSchema,
   annexWithDate,
@@ -251,7 +251,7 @@ async function buildPdf(a: AnnexRow, evidence: [string, string][] | null, opts: 
     draft: !opts.forPrint && a.status !== "SIGNED",
     draftLabel: a.status === "DRAFT" ? "BORRADOR" : "PENDIENTE DE FIRMA",
   };
-  return finishPdf(await renderHtmlToPdf(annexOnlyTemplate(data), { cssPageMargins: true }), docNumber, { cover: false });
+  return finishPdf(await renderHtmlToPdf(annexOnlyTemplate(data), { cssPageMargins: true, fitPage: ACT_FIT_PAGE }), docNumber, { cover: false });
 }
 
 const fileName = (a: { number: number }, signed: boolean, forPrint = false) => `${annexNumber(a.number)}-Anexo-I${signed ? "-firmado" : forPrint ? "-para-firma" : ""}.pdf`;

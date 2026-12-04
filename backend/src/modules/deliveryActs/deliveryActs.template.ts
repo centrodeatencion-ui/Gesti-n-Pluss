@@ -71,6 +71,9 @@ export interface ActPdfData {
   draftLabel?: string;
 }
 
+/** Área útil de la hoja según @page (A4 menos márgenes): cada hoja del acta/anexo se ajusta a ella. */
+export const ACT_FIT_PAGE = { widthMm: 210 - 28, heightMm: 297 - 9 - 22 };
+
 const STYLES = `
   @page { size: A4; margin: 9mm 14mm 22mm 14mm; }
   * { box-sizing: border-box; }
@@ -155,7 +158,7 @@ function equipmentRows(list: EquipmentItem[]): string {
 function actPage(d: ActPdfData): string {
   const yes = d.conformity === "SI" ? "X" : "";
   const no = d.conformity === "NO" ? "X" : "";
-  return `<section class="page">
+  return `<section class="page" data-fit>
   ${d.draft ? `<div class="draft">PENDIENTE DE FIRMA</div>` : ""}
   <div class="top">
     ${PLUS_LOGO ? `<img src="${PLUS_LOGO}" alt="Plusservice"/>` : ""}
@@ -245,7 +248,7 @@ function annexPage(d: ActPdfData, standalone = false): string {
       // Textos largos (p. ej. el detalle de instalación copiado del informe) en letra un poco menor.
       .map(([k, v]) => `<tr><td class="k">${esc(k)}</td><td${(v ?? "").length > 160 ? ' class="small"' : ""}>${multiline(v)}</td></tr>`)
       .join("")}</table>`;
-  return `<section class="page${compact ? " compact" : ""}">
+  return `<section class="page${compact ? " compact" : ""}" data-fit>
   ${d.draft ? `<div class="draft">${esc(d.draftLabel ?? "PENDIENTE DE FIRMA")}</div>` : ""}
   <div class="ax-top">
     ${PLUS_LOGO ? `<img src="${PLUS_LOGO}" alt="Plusservice"/>` : ""}

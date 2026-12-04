@@ -50,7 +50,20 @@ const DEFAULT_MARGIN: PdfMargin = { top: "14mm", bottom: "16mm", left: "12mm", r
  * cssPageMargins: los márgenes los define el HTML con @page (p. ej. portada a sangre con
  * "@page :first { margin: 0 }" y márgenes normales en el resto). Puppeteer no debe imponer los suyos.
  */
-export async function renderHtmlToPdf(html: string, options: { footerTemplate?: string; margin?: PdfMargin; cssPageMargins?: boolean } = {}): Promise<Buffer> {
+/**
+ * fitPage: cada <section data-fit> que no quepa en una hoja se reduce (zoom) lo justo para que entre
+ * completa, en vez de dejar una o dos filas solas en la hoja siguiente. Medidas en mm del área útil
+ * de la hoja (A4 menos los márgenes de @page).
+ */
+export interface FitPage {
+  widthMm: number;
+  heightMm: number;
+}
+
+export async function renderHtmlToPdf(
+  html: string,
+  options: { footerTemplate?: string; margin?: PdfMargin; cssPageMargins?: boolean; fitPage?: FitPage } = {}
+): Promise<Buffer> {
   activePages += 1;
   if (idleTimer) clearTimeout(idleTimer);
   try {
@@ -58,7 +71,19 @@ export async function renderHtmlToPdf(html: string, options: { footerTemplate?: 
     const page = await browser.newPage();
     try {
       await page.setJavaScriptEnabled(false);
+      const fit = options.fitPage;
+      const px = (mm: number) => Math.floor((mm * 96) / 25.4);
+      if (fit) await page.setViewport({ width: px(fit.widthMm), height: 1200 });
       await page.setContent(html, { waitUntil: "load", timeout: 60_000 });
+      if (fit) {
+        await page.emulateMediaType("print");
+        // Se mide desde aquí (CDP); los scripts del documento siguen desactivados.
+        const maxPx = px(fit.heightMm);
+        await page.evaluate(`document.querySelectorAll("section[data-fit]").forEach(function (s) {
+          var h = s.getBoundingClientRect().height;
+          if (h > ${maxPx}) s.style.zoom = String(Math.max(0.7, (${maxPx} / h) * 0.985));
+        })`);
+      }
       const buffer = await page.pdf({
         format: "A4",
         printBackground: true,
