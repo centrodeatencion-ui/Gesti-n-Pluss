@@ -1,9 +1,36 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { PhasesApi } from "../../../api/resources";
+import { PhasesApi, ProjectsApi } from "../../../api/resources";
+import { apiErrorMessage } from "../../../api/client";
+import { resolveTemplate, templateLabel } from "./workReportTemplates";
 import { useAuth } from "../../../auth/AuthContext";
+import type { Phase } from "../../../api/types";
 
-const STATUS_OPTIONS = ["PENDING", "IN_PROGRESS", "COMPLETED", "BLOCKED"];
+/** Avance por tareas: suma del peso de las fases completadas sobre el total. */
+function ProgressSummary({ phases }: { phases: Phase[] }) {
+  const total = phases.reduce((s, p) => s + Number(p.percent), 0);
+  const done = phases.filter((p) => p.status === "COMPLETED").reduce((s, p) => s + Number(p.percent), 0);
+  const pct = total ? Math.round((done / total) * 100) : 0;
+  const count = phases.filter((p) => p.status === "COMPLETED").length;
+  return (
+    <div className="card">
+      <div className="mb-1 flex items-baseline justify-between text-sm">
+        <span className="font-medium text-slate-700">
+          Tareas completadas: {count} de {phases.length}
+        </span>
+        <span className="text-lg font-bold text-green-700">{pct} %</span>
+      </div>
+      <div className="h-2.5 overflow-hidden rounded-full bg-slate-200">
+        <div className="h-full rounded-full bg-green-600 transition-all" style={{ width: `${pct}%` }} />
+      </div>
+      <p className="mt-1 text-xs text-slate-400">
+        Marque cada fase al terminarla: el avance del proyecto sube con el peso de las fases completadas{total !== 100 ? ` (las fases suman ${total} %)` : ""}.
+      </p>
+    </div>
+  );
+}
+
+const STATUS_OPTIONS =["PENDING", "IN_PROGRESS", "COMPLETED", "BLOCKED"];
 const STATUS_LABEL: Record<string, string> = { PENDING: "Pendiente", IN_PROGRESS: "En proceso", COMPLETED: "Completada", BLOCKED: "Bloqueada" };
 
 export function PhasesTab({ projectId }: { projectId: string }) {
@@ -13,6 +40,26 @@ export function PhasesTab({ projectId }: { projectId: string }) {
   const { data: phases } = useQuery({ queryKey: ["phases", projectId], queryFn: () => PhasesApi.list(projectId) });
   const { data: templates } = useQuery({ queryKey: ["phase-templates"], queryFn: PhasesApi.templates, enabled: canManage });
   const [newPhase, setNewPhase] = useState({ name: "", percent: 0 });
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const { data: project } = useQuery({ queryKey: ["project", projectId], queryFn: () => ProjectsApi.get(projectId) });
+  // Fases sugeridas por la plantilla de informe del proyecto (p. ej. Starlink, con o sin UCG).
+  const suggested = project ? resolveTemplate(project.reportTemplateKey, project.reportTemplateOptions) : null;
+  const suggestedLabel = project ? templateLabel(project.reportTemplateKey, project.reportTemplateOptions) : null;
+
+  async function createSuggested() {
+    if (!suggested?.phases.length) return;
+    setCreating(true);
+    setError(null);
+    try {
+      for (const [i, p] of suggested.phases.entries()) await PhasesApi.create(projectId, { name: p.name, percent: p.percent, order: i + 1 });
+    } catch (e) {
+      setError(apiErrorMessage(e));
+    } finally {
+      setCreating(false);
+      qc.invalidateQueries({ queryKey: ["phases", projectId] });
+    }
+  }
 
   async function applyTemplate(templateId: string) {
     if (!templateId) return;
@@ -23,6 +70,8 @@ export function PhasesTab({ projectId }: { projectId: string }) {
   async function updateStatus(phaseId: string, status: string) {
     await PhasesApi.update(projectId, phaseId, { status });
     qc.invalidateQueries({ queryKey: ["phases", projectId] });
+    // Completar o desmarcar una fase recalcula el avance del proyecto.
+    qc.invalidateQueries({ queryKey: ["project", projectId] });
   }
 
   async function addPhase() {
@@ -34,6 +83,23 @@ export function PhasesTab({ projectId }: { projectId: string }) {
 
   return (
     <div className="space-y-4">
+      {canManage && phases?.length === 0 && !!suggested?.phases.length && (
+        <div className="card space-y-2 border-2 border-green-300 bg-green-50/60">
+          <div className="text-sm font-semibold text-slate-800">Fases sugeridas para {suggestedLabel ?? "la plantilla del proyecto"}</div>
+          <ol className="list-decimal space-y-0.5 pl-5 text-sm text-slate-700">
+            {suggested.phases.map((p) => (
+              <li key={p.name}>
+                {p.name} <span className="text-xs text-slate-400">· {p.percent} %</span>
+              </li>
+            ))}
+          </ol>
+          <button className="btn-primary" disabled={creating} onClick={createSuggested}>
+            {creating ? "Creando fases…" : `✔ Crear estas ${suggested.phases.length} fases`}
+          </button>
+          {error && <p className="text-sm text-red-600">{error}</p>}
+        </div>
+      )}
+
       {canManage && phases?.length === 0 && (
         <div className="card flex flex-wrap items-center gap-2">
           <span className="text-sm text-slate-600">Aplicar plantilla de fases:</span>
@@ -48,14 +114,29 @@ export function PhasesTab({ projectId }: { projectId: string }) {
         </div>
       )}
 
+      {!!phases?.length && <ProgressSummary phases={phases} />}
+
       <div className="space-y-2">
         {phases?.map((p) => (
-          <div key={p.id} className="card">
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="font-medium text-slate-800">{p.name}</div>
-                <div className="text-xs text-slate-400">{Number(p.percent)}% del proyecto</div>
-              </div>
+          <div key={p.id} className={`card ${p.status === "COMPLETED" ? "bg-green-50/50" : ""}`}>
+            <div className="flex items-center justify-between gap-3">
+              <label className={`flex min-w-0 flex-1 items-center gap-3 ${canManage ? "cursor-pointer" : ""}`}>
+                <input
+                  type="checkbox"
+                  className="h-5 w-5 shrink-0 accent-green-600"
+                  checked={p.status === "COMPLETED"}
+                  disabled={!canManage}
+                  onChange={(e) => updateStatus(p.id, e.target.checked ? "COMPLETED" : "IN_PROGRESS")}
+                  aria-label={`Marcar ${p.name} como completada`}
+                />
+                <div className="min-w-0">
+                  <div className={`font-medium ${p.status === "COMPLETED" ? "text-slate-400 line-through" : "text-slate-800"}`}>{p.name}</div>
+                  <div className="text-xs text-slate-400">
+                    {Number(p.percent)}% del proyecto
+                    {p.status === "COMPLETED" && p.actualDate ? ` · completada el ${new Date(p.actualDate).toLocaleDateString("es-GT")}` : ""}
+                  </div>
+                </div>
+              </label>
               {canManage ? (
                 <select value={p.status} onChange={(e) => updateStatus(p.id, e.target.value)} className="input w-auto">
                   {STATUS_OPTIONS.map((s) => (

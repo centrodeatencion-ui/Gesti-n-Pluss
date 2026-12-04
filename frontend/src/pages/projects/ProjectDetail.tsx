@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
+import { ConfirmDeleteDialog } from "../../components/ConfirmDeleteDialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ProjectsApi } from "../../api/resources";
 import { useAuth } from "../../auth/AuthContext";
@@ -14,6 +15,11 @@ import { FinanceTab } from "./tabs/FinanceTab";
 import { HistoryTab } from "./tabs/HistoryTab";
 import { PdfTab } from "./tabs/PdfTab";
 import { WorkReportsTab } from "./tabs/WorkReportsTab";
+import { DeliveryActsTab } from "./tabs/DeliveryActsTab";
+import { AnnexTab } from "./tabs/AnnexTab";
+import { ProcessStepper } from "../../components/StarlinkProcess";
+import { isStarlinkProject } from "../../utils/starlink";
+import type { ProcessStepKey } from "../../api/types";
 
 const TABS = [
   "Resumen",
@@ -26,8 +32,13 @@ const TABS = [
   "Finanzas",
   "Historial",
   "Informes",
+  "Anexo I",
+  "Entrega y aceptación",
   "Reportes PDF",
 ] as const;
+
+// Cada paso del proceso Starlink abre su pestaña.
+const STEP_TAB: Record<ProcessStepKey, (typeof TABS)[number]> = { install: "Fases", report: "Informes", annex: "Anexo I", act: "Entrega y aceptación" };
 
 export function ProjectDetail() {
   const { id } = useParams<{ id: string }>();
@@ -36,15 +47,27 @@ export function ProjectDetail() {
   const [tab, setTab] = useState<(typeof TABS)[number]>("Resumen");
   const [pauseOpen, setPauseOpen] = useState(false);
   const [pauseReason, setPauseReason] = useState("");
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const navigate = useNavigate();
+  const isSuperAdmin = user?.role === "ADMIN" && !!user?.isSuperAdmin;
 
   const { data: project, isLoading } = useQuery({ queryKey: ["project", id], queryFn: () => ProjectsApi.get(id!), enabled: !!id });
+  // Se refresca al cambiar de pestaña para reflejar lo hecho en informe, anexo o entrega.
+  const { data: starlinkProcess } = useQuery({
+    queryKey: ["project-process", id, tab],
+    queryFn: () => ProjectsApi.process(id!),
+    enabled: !!id && user?.role !== "TECHNICIAN",
+  });
 
   if (isLoading || !project) return <p className="text-slate-400">Cargando proyecto…</p>;
 
   const canCoordinate = user?.role === "ADMIN" || user?.role === "MANAGER";
   // Finanzas es solo de administración y gerencia. En Informes el técnico solo ve y genera sus
   // informes del día (la pestaña se adapta al rol).
-  const visibleTabs = TABS.filter((t) => t !== "Finanzas" || user?.role !== "TECHNICIAN");
+  const starlink = isStarlinkProject(project);
+  const visibleTabs = TABS.filter(
+    (t) => ((t !== "Finanzas" && t !== "Entrega y aceptación" && t !== "Anexo I") || user?.role !== "TECHNICIAN") && (t !== "Anexo I" || starlink)
+  );
 
   const projectId = project.id;
 
@@ -117,7 +140,31 @@ export function ProjectDetail() {
             Restaurar proyecto
           </button>
         )}
+        {isSuperAdmin && (
+          <button
+            className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-4 py-2 text-sm font-bold text-white shadow-md ring-2 ring-red-200 hover:bg-red-700"
+            onClick={() => setDeleteOpen(true)}
+            title="Eliminar definitivamente este proyecto (solo super administrador)"
+          >
+            🗑️ Eliminar proyecto
+          </button>
+        )}
       </div>
+
+      {deleteOpen && (
+        <ConfirmDeleteDialog
+          kind="proyecto"
+          name={project.name}
+          details="Se borran sus fases, reportes diarios, informes, actas de entrega, documentos y fotografías."
+          onClose={() => setDeleteOpen(false)}
+          onConfirm={async (typed) => {
+            await ProjectsApi.remove(projectId, typed);
+            qc.removeQueries({ queryKey: ["project", id] });
+            qc.invalidateQueries({ queryKey: ["projects"] });
+            navigate("/proyectos", { replace: true });
+          }}
+        />
+      )}
 
       {pauseOpen && (
         <div className="card flex flex-wrap items-center gap-2">
@@ -130,6 +177,8 @@ export function ProjectDetail() {
           </button>
         </div>
       )}
+
+      {starlinkProcess && user?.role !== "TECHNICIAN" && <ProcessStepper process={starlinkProcess} onStep={(k) => setTab(STEP_TAB[k])} />}
 
       <div className="flex gap-1 overflow-x-auto border-b pb-1">
         {visibleTabs.map((t) => (
@@ -155,6 +204,8 @@ export function ProjectDetail() {
       {tab === "Finanzas" && <FinanceTab project={project} />}
       {tab === "Historial" && <HistoryTab projectId={project.id} />}
       {tab === "Informes" && <WorkReportsTab project={project} />}
+      {tab === "Anexo I" && <AnnexTab project={project} />}
+      {tab === "Entrega y aceptación" && <DeliveryActsTab project={project} />}
       {tab === "Reportes PDF" && <PdfTab project={project} />}
     </div>
   );

@@ -6,6 +6,7 @@ import cors from "cors";
 import cookieParser from "cookie-parser";
 import { env } from "./config/env";
 import routes from "./routes";
+import signingRoutes from "./modules/deliveryActs/signing.routes";
 import { errorHandler, notFoundHandler } from "./middleware/errorHandler";
 
 const FRONTEND_DIST = path.resolve(__dirname, "../../frontend/dist");
@@ -57,6 +58,8 @@ export function createApp() {
   app.get("/health", (_req, res) => res.json({ ok: true, app: env.appName, version: APP_VERSION }));
 
   app.use("/api", routes);
+  // Firma del acta de entrega por el cliente (enlace público por correo, sin Cloudflare Access).
+  app.use("/firma", signingRoutes);
 
   if (fs.existsSync(FRONTEND_DIST)) {
     app.use(express.static(FRONTEND_DIST));

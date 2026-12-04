@@ -26,6 +26,14 @@ import type {
   StaffOption,
   ImproveKind,
   DailyInforme,
+  Equipment,
+  DeliveryAct,
+  DeliveryActInput,
+  DeliveryActDefaults,
+  DeliveryAnnex,
+  ServiceAnnex,
+  ProjectProcess,
+  StarlinkBoard,
 } from "./types";
 
 export const OdooApi = {
@@ -60,7 +68,7 @@ export const UsersApi = {
   list: (params?: Record<string, string>) => api.get<{ users: User[] }>("/users", { params }).then((r) => r.data.users),
   create: (data: { email?: string; name: string; phone?: string; dpi?: string; role: string }) =>
     api.post<{ user: User; emailIsPending: boolean }>("/users", data).then((r) => r.data),
-  update: (id: string, data: Partial<{ name: string; email: string; phone: string; dpi: string; role: string; active: boolean }>) =>
+  update: (id: string, data: Partial<{ name: string; email: string; phone: string; dpi: string; role: string; active: boolean; isSuperAdmin: boolean }>) =>
     api.patch<{ user: User }>(`/users/${id}`, data).then((r) => r.data.user),
 };
 
@@ -106,6 +114,8 @@ export const WorkReportsApi = {
   update: (projectId: string, id: string, data: Record<string, unknown>) =>
     api.patch<{ workReport: WorkReport }>(`${wr(projectId)}/${id}`, data).then((r) => r.data.workReport),
   archive: (projectId: string, id: string) => api.delete(`${wr(projectId)}/${id}`),
+  /** Eliminación definitiva (super administrador), confirmando con el título del informe. */
+  remove: (projectId: string, id: string, confirmName: string) => api.post(`${wr(projectId)}/${id}/delete`, { confirmName }),
   uploadPhotos: (projectId: string, id: string, files: File[], category: WorkPhotoCategory, caption?: string) => {
     const fd = new FormData();
     files.forEach((f) => fd.append("photos", f));
@@ -129,9 +139,79 @@ export const WorkReportsApi = {
     api.post<{ workReport: WorkReport }>(`${wr(projectId)}/${id}/finalize`, { concludeProject }).then((r) => r.data.workReport),
   enhance: (projectId: string, id: string) =>
     api.post<{ workReport: WorkReport; changed: string[] }>(`${wr(projectId)}/${id}/enhance`, {}, { timeout: 300000 }).then((r) => r.data),
+  dailyEquipment: (projectId: string) => api.get<{ equipment: Equipment[] }>(`${wr(projectId)}/daily-equipment`).then((r) => r.data.equipment),
   daily: (projectId: string) => api.get<{ daily: DailyInforme[] }>(`${wr(projectId)}/daily`).then((r) => r.data.daily),
   dailyPdfUrl: (projectId: string, dailyId: string) => `/api/projects/${projectId}/work-reports/daily/${dailyId}/pdf`,
 };
+
+const da = (projectId: string) => `/projects/${projectId}/delivery-acts`;
+
+export const DeliveryActsApi = {
+  list: (projectId: string) => api.get<{ acts: DeliveryAct[] }>(da(projectId)).then((r) => r.data.acts),
+  defaults: (projectId: string) => api.get<{ defaults: DeliveryActDefaults }>(`${da(projectId)}/defaults`).then((r) => r.data.defaults),
+  create: (projectId: string, data: DeliveryActInput) => api.post<{ act: DeliveryAct }>(da(projectId), data).then((r) => r.data.act),
+  update: (projectId: string, id: string, data: Partial<DeliveryActInput>) => api.patch<{ act: DeliveryAct }>(`${da(projectId)}/${id}`, data).then((r) => r.data.act),
+  archive: (projectId: string, id: string) => api.delete(`${da(projectId)}/${id}`),
+  plusSignature: (projectId: string, id: string, who: "technician" | "engineer", dataUrl: string | null) =>
+    api.post<{ act: DeliveryAct }>(`${da(projectId)}/${id}/plus-signature`, { who, dataUrl }).then((r) => r.data.act),
+  send: (projectId: string, id: string, data: { to: string; cc?: string[]; message?: string }) =>
+    api.post<{ act: DeliveryAct }>(`${da(projectId)}/${id}/send`, data).then((r) => r.data.act),
+  cancelSend: (projectId: string, id: string) => api.post<{ act: DeliveryAct }>(`${da(projectId)}/${id}/cancel-send`).then((r) => r.data.act),
+  pdfUrl: (projectId: string, id: string) => `/api${da(projectId)}/${id}/pdf`,
+  /** Descarga el acta limpia (sin marca de agua) para imprimir y firmar a mano. */
+  downloadForPrint: (projectId: string, id: string) => downloadPdf(`${da(projectId)}/${id}/pdf?print=1`, "Acta-para-firma.pdf"),
+  physicalSign: (projectId: string, id: string, input: PhysicalSignInput, files: File[]) =>
+    api.post<{ act: DeliveryAct }>(`${da(projectId)}/${id}/physical-sign`, physicalForm(input, files)).then((r) => r.data.act),
+};
+
+export interface PhysicalSignInput {
+  signedName: string;
+  signedPosition: string;
+  signedDate: string;
+  conformity?: "SI" | "NO";
+  comments?: string;
+}
+
+function physicalForm(input: PhysicalSignInput, files: File[]) {
+  const fd = new FormData();
+  for (const [k, v] of Object.entries(input)) if (v) fd.append(k, v);
+  files.forEach((f) => fd.append("files", f));
+  return fd;
+}
+
+/**
+ * Descarga un PDF por la API (en vez de un enlace directo) para poder mostrar en pantalla el
+ * motivo cuando el servidor no lo genera (p. ej. faltan datos).
+ */
+async function downloadPdf(path: string, fallbackName: string) {
+  let res;
+  try {
+    res = await api.get<Blob>(path, { responseType: "blob" });
+  } catch (err: any) {
+    const blob: Blob | undefined = err?.response?.data;
+    if (blob instanceof Blob) {
+      const text = await blob.text();
+      let message = text || "No se pudo descargar el PDF.";
+      try {
+        const body = JSON.parse(text);
+        message = typeof body?.error === "string" ? body.error : body?.error?.message ?? message;
+      } catch {
+        /* no era JSON */
+      }
+      throw new Error(message);
+    }
+    throw err;
+  }
+  const name = /filename="([^"]+)"/.exec(String(res.headers["content-disposition"] ?? ""))?.[1] ?? fallbackName;
+  const url = URL.createObjectURL(res.data);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
 
 export const ClientContactsApi = {
   update: (clientId: string, contactId: string, data: Partial<{ name: string; position: string; phone: string; email: string; isPrimary: boolean }>) =>
@@ -170,7 +250,11 @@ export const ProjectsApi = {
   resume: (id: string) => api.post(`/projects/${id}/resume`),
   archive: (id: string) => api.post<{ project: Project }>(`/projects/${id}/archive`).then((r) => r.data.project),
   unarchive: (id: string) => api.post<{ project: Project }>(`/projects/${id}/unarchive`).then((r) => r.data.project),
+  /** Eliminación definitiva (super administrador), confirmando con el nombre del proyecto. */
+  remove: (id: string, confirmName: string) => api.delete(`/projects/${id}`, { data: { confirmName } }),
   history: (id: string) => api.get(`/projects/${id}/history`).then((r) => r.data),
+  /** Paso y avance del proceso Starlink (null si el proyecto no es Starlink). */
+  process: (id: string) => api.get<{ process: ProjectProcess | null }>(`/projects/${id}/process`).then((r) => r.data.process),
   assignments: (id: string) => api.get<{ assignments: any[] }>(`/projects/${id}/assignments`).then((r) => r.data.assignments),
   assign: (id: string, userId: string, role: "RESPONSIBLE" | "SUPPORT") =>
     api.post(`/projects/${id}/assignments`, { userId, role }),
@@ -260,6 +344,26 @@ export const DashboardApi = {
   missingReports: () => api.get("/dashboard/missing-reports").then((r) => r.data.missing),
   activity: () => api.get("/dashboard/activity").then((r) => r.data.activity),
   analytics: (days?: number) => api.get<DashboardAnalytics>("/dashboard/analytics", { params: { days } }).then((r) => r.data),
+  starlink: () => api.get<StarlinkBoard>("/dashboard/starlink").then((r) => r.data),
+};
+
+// ---- Anexo I (paso 2 del proceso Starlink) ----
+const ax = (projectId: string) => `/projects/${projectId}/annex`;
+export const AnnexApi = {
+  get: (projectId: string) => api.get<{ annex: ServiceAnnex | null; defaults: DeliveryAnnex | null }>(ax(projectId)).then((r) => r.data),
+  create: (projectId: string, annexDate: string, data: DeliveryAnnex) =>
+    api.post<{ annex: ServiceAnnex }>(ax(projectId), { annexDate, data }).then((r) => r.data.annex),
+  update: (projectId: string, annexDate: string, data: DeliveryAnnex) =>
+    api.patch<{ annex: ServiceAnnex }>(ax(projectId), { annexDate, data }).then((r) => r.data.annex),
+  complete: (projectId: string) => api.post<{ annex: ServiceAnnex }>(`${ax(projectId)}/complete`).then((r) => r.data.annex),
+  reopen: (projectId: string) => api.post<{ annex: ServiceAnnex }>(`${ax(projectId)}/reopen`).then((r) => r.data.annex),
+  send: (projectId: string, data: { to: string; cc?: string[]; message?: string }) =>
+    api.post<{ annex: ServiceAnnex }>(`${ax(projectId)}/send`, data).then((r) => r.data.annex),
+  cancelSend: (projectId: string) => api.post<{ annex: ServiceAnnex }>(`${ax(projectId)}/cancel-send`).then((r) => r.data.annex),
+  pdfUrl: (projectId: string) => `/api${ax(projectId)}/pdf`,
+  downloadForPrint: (projectId: string) => downloadPdf(`${ax(projectId)}/pdf?print=1`, "Anexo-I-para-firma.pdf"),
+  physicalSign: (projectId: string, input: PhysicalSignInput, files: File[]) =>
+    api.post<{ annex: ServiceAnnex }>(`${ax(projectId)}/physical-sign`, physicalForm(input, files)).then((r) => r.data.annex),
 };
 
 // ---- Ranking ----

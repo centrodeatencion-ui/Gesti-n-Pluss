@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ProjectsApi, ReportsApi } from "../../api/resources";
+import { PhasesApi, ProjectsApi, ReportsApi } from "../../api/resources";
 import { apiErrorMessage } from "../../api/client";
-import type { DailyReport } from "../../api/types";
+import type { DailyReport, Equipment } from "../../api/types";
+import { EquipmentEditor, cleanEquipment } from "../../components/EquipmentEditor";
 import { formatDateOnly, toTimeInput } from "../../utils/dates";
 import { resolveTemplate, templateLabel, type PhotoShot } from "../projects/tabs/workReportTemplates";
 
@@ -71,6 +72,9 @@ export function DailyReportForm() {
   const [obstacleArea, setObstacleArea] = useState("");
   const [nextDayObjective, setNextDayObjective] = useState("");
   const [additionalComments, setAdditionalComments] = useState("");
+  const [equipment, setEquipment] = useState<Equipment[]>([]);
+  const [completedPhaseIds, setCompletedPhaseIds] = useState<string[]>([]);
+  const { data: phases } = useQuery({ queryKey: ["phases", id], queryFn: () => PhasesApi.list(id!), enabled: !!id });
   const [photoFiles, setPhotoFiles] = useState<File[]>([]);
   const [photoCategory, setPhotoCategory] = useState("DURANTE");
   const [error, setError] = useState<string | null>(null);
@@ -102,8 +106,15 @@ export function DailyReportForm() {
       setNeedsSupport(existingReport.needsSupport);
       setNextDayObjective(existingReport.nextDayObjective ?? "");
       setAdditionalComments(existingReport.additionalComments ?? "");
+      const saved = Array.isArray(existingReport.equipment) ? existingReport.equipment : [];
+      const suggested = project ? resolveTemplate(project.reportTemplateKey, project.reportTemplateOptions)?.equipment ?? [] : [];
+      setEquipment(saved.length ? saved : suggested.map((e) => ({ ...e, serial: "" })));
+      setCompletedPhaseIds(Array.isArray(existingReport.completedPhaseIds) ? existingReport.completedPhaseIds : []);
     } else if (project) {
       setAccumulatedProgressPercent(Number(project.accumulatedProgressPercent));
+      // Primer reporte del proyecto: se proponen los equipos típicos de la plantilla para anotar su serie.
+      const suggested = resolveTemplate(project.reportTemplateKey, project.reportTemplateOptions)?.equipment ?? [];
+      setEquipment((cur) => (cur.length ? cur : suggested.map((e) => ({ ...e, serial: "" }))));
     }
   }, [existingReport, project]);
 
@@ -134,6 +145,8 @@ export function DailyReportForm() {
     );
   }
 
+  const suggestedNames = new Set((resolveTemplate(project.reportTemplateKey, project.reportTemplateOptions)?.equipment ?? []).map((e) => e.name.toLowerCase()));
+
   function buildPayload() {
     return {
       workStartAt: combine(workStartAt, reportDay),
@@ -150,7 +163,25 @@ export function DailyReportForm() {
         : undefined,
       nextDayObjective: nextDayObjective || undefined,
       additionalComments: additionalComments || undefined,
+      // Las filas sugeridas por la plantilla solo se guardan cuando el técnico anotó su serie.
+      equipment: cleanEquipment(equipment).filter((e) => e.serial || !suggestedNames.has(e.name.toLowerCase())),
+      completedPhaseIds,
     };
+  }
+
+  /**
+   * Tacha (o destacha) una tarea del proyecto. El avance acumulado se calcula con el peso de las
+   * tareas completadas (nunca por debajo del avance actual) y el avance del día es la diferencia.
+   */
+  function togglePhase(phaseId: string) {
+    const next = completedPhaseIds.includes(phaseId) ? completedPhaseIds.filter((x) => x !== phaseId) : [...completedPhaseIds, phaseId];
+    setCompletedPhaseIds(next);
+    if (!phases?.length) return;
+    const base = Number(project!.accumulatedProgressPercent);
+    const done = phases.filter((ph) => ph.status === "COMPLETED" || next.includes(ph.id)).reduce((s, ph) => s + Number(ph.percent), 0);
+    const acc = Math.min(100, Math.max(base, Math.round(done)));
+    setAccumulatedProgressPercent(acc);
+    setDailyProgressPercent(Math.max(0, Math.round((acc - base) * 100) / 100));
   }
 
   async function saveDraft() {
@@ -296,6 +327,27 @@ export function DailyReportForm() {
       </Section>
 
       <Section title="Avance">
+        {!!phases?.length && (
+          <div className="mb-2">
+            <div className="mb-1 text-xs font-medium text-slate-500">Tareas del proyecto: tache las que terminó hoy (el avance se calcula solo)</div>
+            <div className="divide-y rounded-lg border bg-white">
+              {phases.map((ph) => {
+                const already = ph.status === "COMPLETED";
+                const on = already || completedPhaseIds.includes(ph.id);
+                return (
+                  <label key={ph.id} className={`flex items-center gap-3 px-3 py-2.5 text-sm ${already ? "opacity-60" : "cursor-pointer"}`}>
+                    <input type="checkbox" className="h-5 w-5 shrink-0 accent-green-600" checked={on} disabled={already} onChange={() => togglePhase(ph.id)} />
+                    <span className={`flex-1 ${on ? "text-slate-400 line-through" : "text-slate-800"}`}>{ph.name}</span>
+                    <span className="shrink-0 text-xs text-slate-400">{already ? "✓ ya completada" : `${Number(ph.percent)} %`}</span>
+                  </label>
+                );
+              })}
+            </div>
+            <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-200">
+              <div className="h-full rounded-full bg-green-600 transition-all" style={{ width: `${Math.min(100, accumulatedProgressPercent)}%` }} />
+            </div>
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-2">
           <Field label="Avance del día (%)">
             <input type="number" min={0} max={100} className="input" value={dailyProgressPercent} onChange={(e) => setDailyProgressPercent(Number(e.target.value))} />
@@ -310,6 +362,16 @@ export function DailyReportForm() {
         <Field label="Notas importantes (opcional)">
           <textarea className="input" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
         </Field>
+      </Section>
+
+      <Section title="Equipos instalados (modelo y serie)">
+        <p className="mb-1 text-xs text-slate-400">Anote marca, modelo y número de serie según la etiqueta de cada equipo (p. ej. kit Starlink, MikroTik, UniFi Cloud Gateway).</p>
+        <EquipmentEditor
+          value={equipment}
+          onChange={setEquipment}
+          compact
+          suggestions={resolveTemplate(project.reportTemplateKey, project.reportTemplateOptions)?.equipment ?? []}
+        />
       </Section>
 
       <Section title="Obstáculos">

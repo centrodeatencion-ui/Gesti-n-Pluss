@@ -58,5 +58,19 @@ export function requireRole(...roles: Array<"ADMIN" | "TECHNICIAN" | "MANAGER">)
   };
 }
 
+/** Solo administradores marcados como super administrador (eliminaciones definitivas). */
+export const requireSuperAdmin: RequestHandler = async (req, _res, next) => {
+  try {
+    if (!req.user) return next(HttpError.unauthorized());
+    const u = await prisma.user.findUnique({ where: { id: req.user.sub }, select: { role: true, isSuperAdmin: true } });
+    if (!u || u.role !== "ADMIN" || !u.isSuperAdmin) {
+      return next(HttpError.forbidden("Solo un super administrador puede eliminar."));
+    }
+    next();
+  } catch (err) {
+    next(err);
+  }
+};
+
 /** ADMIN y MANAGER tienen permisos de coordinación (asignar técnicos, pausar proyectos, etc.) */
 export const requireAdminOrManager = requireRole("ADMIN", "MANAGER");

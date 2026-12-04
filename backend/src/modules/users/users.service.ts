@@ -9,6 +9,7 @@ const USER_SELECT = {
   phone: true,
   dpi: true,
   role: true,
+  isSuperAdmin: true,
   active: true,
   lastLoginAt: true,
   createdAt: true,
@@ -80,11 +81,25 @@ export async function createUser(input: {
 
 export async function updateUser(
   id: string,
-  input: Partial<{ name: string; email: string; phone: string; dpi: string; role: "ADMIN" | "TECHNICIAN" | "MANAGER"; active: boolean }>,
+  input: Partial<{ name: string; email: string; phone: string; dpi: string; role: "ADMIN" | "TECHNICIAN" | "MANAGER"; active: boolean; isSuperAdmin: boolean }>,
   actingUserId: string
 ) {
   const user = await prisma.user.findUnique({ where: { id } });
   if (!user || user.deletedAt) throw HttpError.notFound("Usuario no encontrado.");
+
+  // Super administrador: solo otro super administrador lo otorga o lo quita, y siempre queda al menos uno.
+  if (input.isSuperAdmin !== undefined && input.isSuperAdmin !== user.isSuperAdmin) {
+    const acting = await prisma.user.findUnique({ where: { id: actingUserId }, select: { isSuperAdmin: true } });
+    if (!acting?.isSuperAdmin) throw HttpError.forbidden("Solo un super administrador puede cambiar esa marca.");
+    if (input.isSuperAdmin && (input.role ?? user.role) !== "ADMIN") throw HttpError.badRequest("Solo un administrador puede ser super administrador.");
+  }
+  const losesSuper =
+    user.isSuperAdmin && (input.isSuperAdmin === false || input.active === false || (input.role && input.role !== "ADMIN"));
+  if (losesSuper) {
+    const others = await prisma.user.count({ where: { isSuperAdmin: true, role: "ADMIN", active: true, deletedAt: null, id: { not: id } } });
+    if (others === 0) throw HttpError.badRequest("Debe quedar al menos un super administrador activo.");
+    if (input.role && input.role !== "ADMIN") input.isSuperAdmin = false;
+  }
 
   // Evita que un administrador se deje a sí mismo (o al sistema) sin acceso administrativo.
   const losesAdmin = user.role === "ADMIN" && ((input.role && input.role !== "ADMIN") || input.active === false);

@@ -123,6 +123,9 @@ model User {
   dpi                String?   @unique
   passwordHash       String
   role               UserRole
+  // Super administrador: único que puede eliminar definitivamente proyectos e informes.
+  // Solo tiene efecto con rol ADMIN; lo otorga otro super administrador.
+  isSuperAdmin       Boolean   @default(false)
   active             Boolean   @default(true)
   mustChangePassword Boolean   @default(true)
   lastLoginAt        DateTime?
@@ -139,6 +142,9 @@ model User {
   uploadedPhotos        DailyReportPhoto[]
   workReportsCreated    WorkReport[]            @relation("WorkReportCreatedBy")
   workReportPhotos      WorkReportPhoto[]       @relation("WorkReportPhotoUploadedBy")
+  deliveryActsCreated   DeliveryAct[]           @relation("DeliveryActCreatedBy")
+  annexesCreated        ServiceAnnex[]          @relation("AnnexCreatedBy")
+  annexesCompleted      ServiceAnnex[]          @relation("AnnexCompletedBy")
   reportedObstacles     Obstacle[]              @relation("ObstacleTechnician")
   resolvedObstacles     Obstacle[]              @relation("ObstacleResolvedBy")
   uploadedDocuments     Document[]
@@ -278,6 +284,8 @@ model Project {
   dailyReports    DailyReport[]
   photos          DailyReportPhoto[]
   workReports     WorkReport[]
+  deliveryActs    DeliveryAct[]
+  serviceAnnex    ServiceAnnex?
   obstacles       Obstacle[]
   documents       Document[]
   statusHistory   ProjectStatusHistory[]
@@ -437,6 +445,10 @@ model DailyReport {
   needsSupport         Boolean  @default(false)
   nextDayObjective     String?
   additionalComments   String?
+  // Equipos instalados ese día con modelo y número de serie (mismo formato que WorkReport.equipment).
+  equipment            Json     @default("[]")
+  // Fases (tareas) que el técnico marcó como completadas en este reporte; se aplican al enviarlo.
+  completedPhaseIds    Json     @default("[]")
 
   status              ReportStatus @default(DRAFT)
   submittedAt         DateTime?
@@ -492,6 +504,116 @@ enum WorkReportStatus {
   FINAL
 }
 
+enum AnnexStatus {
+  DRAFT
+  COMPLETED
+  SENT
+  SIGNED
+}
+
+// Anexo I del servicio (Starlink): paso 2 del proceso, entre el informe y la hoja de entrega.
+// Lo llena un administrador con el formato de papel (enlace, servicio y tarifa, duración,
+// facturación y equipo en comodato). Uno por proyecto. Al enviar el acta de entrega se copia
+// una instantánea en DeliveryAct.annex, así lo que firma el cliente no cambia después.
+model ServiceAnnex {
+  id            String      @id @default(cuid())
+  number        Int         @unique @default(autoincrement())
+  projectId     String      @unique
+  status        AnnexStatus @default(DRAFT)
+  annexDate     DateTime    @db.Date
+  data          Json        @default("{}")
+  createdById   String
+  completedAt   DateTime?
+  completedById String?
+  // Envío digital y firma del representante legal del cliente (/firma/anexo/<token>).
+  token           String?   @unique
+  sentAt          DateTime?
+  sentTo          String?
+  signerEmail     String?
+  viewedAt        DateTime?
+  signedAt        DateTime?
+  signedName      String?
+  signedPosition  String?
+  signaturePath   String?
+  signerIp        String?
+  signerUserAgent String?
+  signedPdfPath   String?
+  signedPdfSha256 String?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  project     Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdBy   User    @relation("AnnexCreatedBy", fields: [createdById], references: [id])
+  completedBy User?   @relation("AnnexCompletedBy", fields: [completedById], references: [id])
+}
+
+enum DeliveryActStatus {
+  DRAFT
+  SENT
+  SIGNED
+}
+
+// Acta de entrega y aceptación (con Anexo I opcional). Se envía por correo al cliente con un enlace
+// único (/firma/<token>, sin inicio de sesión); el cliente la revisa, firma en pantalla y recibe el
+// PDF firmado. La evidencia de la firma (fecha, IP, navegador y huella SHA-256 del PDF) queda aquí.
+model DeliveryAct {
+  id                 String            @id @default(cuid())
+  // Correlativo legible (ACT-000001).
+  number             Int               @unique @default(autoincrement())
+  projectId          String
+  status             DeliveryActStatus @default(DRAFT)
+  actDate            DateTime          @db.Date
+  installationNumber String?
+  serviceType        String?
+  deliveryAddress    String?
+  // IP pública asignada con su prefijo (p. ej. "190.56.10.20/30") o "No aplica", y su puerta de enlace.
+  publicIp           String?
+  gateway            String?
+  worksDone          String?
+  // [{ "name", "brand", "model", "serial", "quantity" }]
+  equipment          Json              @default("[]")
+  // Firmantes
+  clientSignerName     String?
+  clientSignerPosition String?
+  clientSignerEmail    String?
+  clientItName         String?
+  clientItPosition     String?
+  technicianName       String?
+  technicianPosition   String?
+  engineerName         String?
+  // Firmas de Plus Service dibujadas en la aplicación (PNG en storage).
+  technicianSignaturePath String?
+  engineerSignaturePath   String?
+  // Anexo I (datos del enlace, servicio, facturación y equipo en comodato).
+  includeAnnex       Boolean           @default(false)
+  annex              Json              @default("{}")
+  // Enlace de firma
+  token              String            @unique
+  sentAt             DateTime?
+  sentTo             String?
+  viewedAt           DateTime?
+  // Firma del cliente
+  signedAt           DateTime?
+  signedName         String?
+  signedPosition     String?
+  conformity         String?           // "SI" | "NO"
+  clientComments     String?
+  signaturePath      String?
+  signerIp           String?
+  signerUserAgent    String?
+  signedPdfPath      String?
+  signedPdfSha256    String?
+  createdById        String
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+  deletedAt          DateTime?
+
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdBy User    @relation("DeliveryActCreatedBy", fields: [createdById], references: [id])
+
+  @@index([projectId])
+}
+
 model WorkReport {
   id                 String           @id @default(cuid())
   // Correlativo legible para el cliente (INF-000001): secuencia de PostgreSQL, nunca MAX+1.
@@ -500,6 +622,7 @@ model WorkReport {
   title              String           // p. ej. "Trabajos de mantenimiento preventivo"
   site               String?          // p. ej. "Agencia C.C. Los Altos Totonicapán"
   serviceName        String?          // p. ej. "Mantenimiento de red entorno tecnológico"
+  serviceId          String?          // ID de servicio (ingreso manual); pasa al Anexo I
   leaderName         String?
   leaderArea         String?          // p. ej. "Redes y Telecomunicaciones"
   contractor         String           @default("PLUS SERVICE")
@@ -519,6 +642,8 @@ model WorkReport {
   technicalData      Json             @default("[]")
   // Esquema de la solución por niveles: [[{ "title": "...", "detail": "..." }], [...]].
   architecture       Json             @default("[]")
+  // Equipos instalados: [{ "name", "brand", "model", "serial", "quantity", "location" }].
+  equipment          Json             @default("[]")
   // Se llena al generar el informe final (cierre formal de los trabajos).
   closedAt           DateTime?
   status             WorkReportStatus @default(DRAFT)

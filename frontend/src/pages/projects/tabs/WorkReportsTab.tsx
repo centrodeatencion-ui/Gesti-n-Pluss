@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { WorkReportsApi, ClientLogoApi, ProjectsApi } from "../../../api/resources";
+import { WorkReportsApi, ClientLogoApi, ProjectsApi, OdooApi } from "../../../api/resources";
 import { apiErrorMessage } from "../../../api/client";
 import { useAuth } from "../../../auth/AuthContext";
 import { formatDateOnly } from "../../../utils/dates";
-import type { Project, WorkReport, WorkReportPhoto, WorkPhotoCategory, StaffMember, StaffOption, ImproveKind } from "../../../api/types";
+import type { Project, WorkReport, WorkReportPhoto, WorkPhotoCategory, StaffMember, StaffOption, ImproveKind, Equipment } from "../../../api/types";
+import { EquipmentEditor, cleanEquipment } from "../../../components/EquipmentEditor";
+import { ConfirmDeleteDialog } from "../../../components/ConfirmDeleteDialog";
 import { resolveTemplate, templateLabel, findTemplate, type ResolvedTemplate } from "./workReportTemplates";
 import { ArchitecturePreview, TemplatePickerModal, type TemplateChoice } from "../../../components/TemplatePicker";
 
@@ -78,7 +80,10 @@ function DailyInformes({ project, technician }: { project: Project; technician?:
                 Ver
               </a>
               <a className="btn-secondary" href={WorkReportsApi.dailyPdfUrl(project.id, d.id)}>
-                Descargar
+                Descargar PDF
+              </a>
+              <a className="btn-secondary border-blue-200 text-blue-800 hover:bg-blue-50" href={`${WorkReportsApi.dailyPdfUrl(project.id, d.id)}?format=docx`} title="Documento de Word editable">
+                Word
               </a>
             </div>
           </div>
@@ -154,7 +159,7 @@ function ReportPdfButtons({ project, report, beforeDownload }: { project: Projec
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function go(mode: "informe" | "avance" | "final", inline = false) {
+  async function go(mode: "informe" | "avance" | "final", inline = false, word = false) {
     setError(null);
     setBusy(true);
     try {
@@ -165,8 +170,8 @@ function ReportPdfButtons({ project, report, beforeDownload }: { project: Projec
         qc.invalidateQueries({ queryKey: ["work-reports", project.id] });
         qc.invalidateQueries({ queryKey: ["work-report", project.id, report.id] });
       }
-      const url = pdfLink(WorkReportsApi.pdfUrl(project.id, report.id, mode), inline);
-      if (inline) window.open(url, "_blank", "noopener");
+      const url = word ? `${WorkReportsApi.pdfUrl(project.id, report.id, mode)}&format=docx` : pdfLink(WorkReportsApi.pdfUrl(project.id, report.id, mode), inline);
+      if (inline && !word) window.open(url, "_blank", "noopener");
       else window.location.href = url;
     } catch (err) {
       setError(apiErrorMessage(err));
@@ -190,6 +195,20 @@ function ReportPdfButtons({ project, report, beforeDownload }: { project: Projec
         {report.status === "FINAL" ? "Descargar informe final" : "Generar informe final"}
       </button>
       {error && <span className="text-xs text-red-600">{error}</span>}
+      <div className="flex w-full flex-wrap items-center gap-2 text-sm">
+        <span className="font-medium text-blue-800" title="Documento de Word (.docx) editable, con el mismo contenido que el PDF">
+          📝 Word (editable):
+        </span>
+        <button className="btn-secondary border-blue-200 text-blue-800 hover:bg-blue-50" disabled={busy} onClick={() => go("informe", false, true)}>
+          Informe
+        </button>
+        <button className="btn-secondary border-blue-200 text-blue-800 hover:bg-blue-50" disabled={busy} onClick={() => go("avance", false, true)}>
+          Informe de avance
+        </button>
+        <button className="btn-secondary border-blue-200 text-blue-800 hover:bg-blue-50" disabled={busy} onClick={() => go("final", false, true)}>
+          {report.status === "FINAL" ? "Informe final" : "Generar informe final"}
+        </button>
+      </div>
     </div>
   );
 }
@@ -316,6 +335,7 @@ interface FormState {
   title: string;
   site: string;
   serviceName: string;
+  serviceId: string;
   leaderName: string;
   leaderArea: string;
   contractor: string;
@@ -330,6 +350,7 @@ interface FormState {
   templateKey: string | null;
   technicalData: TechRow[];
   architecture: { title: string; detail: string }[][];
+  equipment: Equipment[];
 }
 
 interface TechRow {
@@ -350,6 +371,7 @@ function templateFields(t: ResolvedTemplate, key: string): Partial<FormState> {
     conclusions: t.conclusions,
     technicalData: t.technical.map((f) => ({ label: f.label, value: f.value ?? "", hint: f.hint })),
     architecture: t.architecture,
+    equipment: (t.equipment ?? []).map((e) => ({ ...e })),
   };
 }
 
@@ -360,6 +382,7 @@ function toForm(r: WorkReport): FormState {
     title: r.title,
     site: r.site ?? "",
     serviceName: r.serviceName ?? "",
+    serviceId: r.serviceId ?? "",
     leaderName: r.leaderName ?? "",
     leaderArea: r.leaderArea ?? "",
     contractor: r.contractor,
@@ -374,6 +397,7 @@ function toForm(r: WorkReport): FormState {
     templateKey: r.templateKey ?? null,
     technicalData: Array.isArray(r.technicalData) ? r.technicalData.map((x) => ({ label: x.label, value: x.value ?? "", hint: x.hint })) : [],
     architecture: Array.isArray(r.architecture) ? r.architecture : [],
+    equipment: Array.isArray(r.equipment) ? r.equipment : [],
   };
 }
 
@@ -385,12 +409,43 @@ function toPayload(f: FormState) {
     technicalData: f.technicalData
       .filter((r) => r.label.trim())
       .map((r) => ({ label: r.label.trim(), value: r.value.trim(), ...(r.hint ? { hint: r.hint } : {}) })),
+    equipment: cleanEquipment(f.equipment),
   };
 }
 
-type TextKey = "title" | "site" | "serviceName" | "leaderName" | "leaderArea" | "contractor" | "startDate" | "endDate" | "worksDone" | "referenceTitle" | "referenceText" | "observations";
+type TextKey = "title" | "site" | "serviceName" | "serviceId" | "leaderName" | "leaderArea" | "contractor" | "startDate" | "endDate" | "worksDone" | "referenceTitle" | "referenceText" | "observations";
 
 function ReportFields({ form, setForm, projectId }: { form: FormState; setForm: React.Dispatch<React.SetStateAction<FormState>>; projectId: string }) {
+  const qcFields = useQueryClient();
+  const project = qcFields.getQueryData<Project>(["project", projectId]);
+  const [loadingDaily, setLoadingDaily] = useState(false);
+  const [dailyMsg, setDailyMsg] = useState<string | null>(null);
+  /** Une los equipos de los reportes diarios con los del informe (misma serie = mismo equipo). */
+  async function importDailyEquipment() {
+    setLoadingDaily(true);
+    setDailyMsg(null);
+    try {
+      const found = await WorkReportsApi.dailyEquipment(projectId);
+      if (!found.length) {
+        setDailyMsg("Los técnicos aún no registraron equipos en sus reportes diarios.");
+        return;
+      }
+      setForm((s) => {
+        const next = [...s.equipment];
+        for (const e of found) {
+          const i = next.findIndex((n) => (e.serial && n.serial?.toLowerCase() === e.serial.toLowerCase()) || (!n.serial && n.name.trim().toLowerCase() === e.name.trim().toLowerCase()));
+          if (i === -1) next.push(e);
+          else next[i] = { ...next[i], ...Object.fromEntries(Object.entries(e).filter(([, v]) => v !== "" && v != null)) };
+        }
+        return { ...s, equipment: next };
+      });
+      setDailyMsg(`Se cargaron ${found.length} equipo(s) de los reportes diarios. Revise y guarde.`);
+    } catch (err) {
+      setDailyMsg(apiErrorMessage(err));
+    } finally {
+      setLoadingDaily(false);
+    }
+  }
   const field = (key: TextKey) => ({
     value: form[key],
     onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setForm((s) => ({ ...s, [key]: e.target.value })),
@@ -412,6 +467,13 @@ function ReportFields({ form, setForm, projectId }: { form: FormState; setForm: 
       <Labeled label="Servicio">
         <input className="input" placeholder="Mantenimiento de red entorno tecnológico" {...field("serviceName")} />
       </Labeled>
+      <div className="grid gap-3 rounded-xl border-2 border-sky-200 bg-sky-50/40 p-3 sm:col-span-2 sm:grid-cols-2">
+        <QuotationPicker projectId={projectId} />
+        <Labeled label="ID de servicio (ingreso manual)">
+          <input className="input" placeholder="p. ej. ID del servicio Starlink" {...field("serviceId")} />
+          <span className="mt-1 block text-[11px] text-slate-500">Pasa solo al Anexo I.</span>
+        </Labeled>
+      </div>
       <Labeled label="Líder del proyecto">
         <input className="input" {...field("leaderName")} />
       </Labeled>
@@ -426,6 +488,20 @@ function ReportFields({ form, setForm, projectId }: { form: FormState; setForm: 
       </Labeled>
       <div className="sm:col-span-2">
         <TechnicalDataEditor rows={form.technicalData} onChange={(technicalData) => setForm((s) => ({ ...s, technicalData }))} />
+      </div>
+      <div className="rounded-xl border p-3 sm:col-span-2">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-medium text-slate-500">Equipos instalados: modelo y número de serie (tabla del PDF y del acta de entrega)</span>
+          <button type="button" className="text-xs font-medium text-brand-600 hover:underline disabled:opacity-40" disabled={loadingDaily} onClick={importDailyEquipment}>
+            {loadingDaily ? "Buscando…" : "⤓ Traer los que registraron los técnicos"}
+          </button>
+        </div>
+        <EquipmentEditor
+          value={form.equipment}
+          onChange={(equipment) => setForm((s) => ({ ...s, equipment }))}
+          suggestions={resolveTemplate(form.templateKey, project?.reportTemplateOptions)?.equipment ?? []}
+        />
+        {dailyMsg && <p className="mt-1 text-xs text-slate-500">{dailyMsg}</p>}
       </div>
       {form.architecture.length > 0 && (
         <div className="rounded-xl border p-3 sm:col-span-2">
@@ -611,6 +687,7 @@ function NewWorkReport({ project, onCancel, onCreated }: { project: Project; onC
     title: "",
     site: project.locationAddress ?? "",
     serviceName: "",
+    serviceId: "",
     leaderName: user?.name ?? "",
     leaderArea: "Redes y Telecomunicaciones",
     contractor: "PLUS SERVICE",
@@ -625,6 +702,7 @@ function NewWorkReport({ project, onCancel, onCreated }: { project: Project; onC
     templateKey: null,
     technicalData: [],
     architecture: [],
+    equipment: [],
     ...(projectTemplate && project.reportTemplateKey ? templateFields(projectTemplate, project.reportTemplateKey) : {}),
   }));
   const [error, setError] = useState<string | null>(null);
@@ -724,6 +802,7 @@ function WorkReportEditor({ project, reportId, onClose }: { project: Project; re
   const [form, setForm] = useState<FormState | null>(null);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [importing, setImporting] = useState(false);
   const [improvingCaptions, setImprovingCaptions] = useState(false);
 
@@ -823,9 +902,28 @@ function WorkReportEditor({ project, reportId, onClose }: { project: Project; re
               Archivar
             </button>
           )}
+          {user?.role === "ADMIN" && user.isSuperAdmin && (
+            <button className="rounded-lg bg-red-600 px-4 py-2 text-sm font-bold text-white shadow-md hover:bg-red-700 disabled:opacity-50" disabled={busy} onClick={() => setDeleteOpen(true)}>
+              🗑️ Eliminar
+            </button>
+          )}
         </div>
       </div>
-      {message?.text && <p className={`text-sm ${message.kind === "ok" ? "text-green-700" : "text-red-600"}`}>{message.text}</p>}
+      {deleteOpen && (
+        <ConfirmDeleteDialog
+          kind="informe"
+          name={report.title}
+          details={`Se borra el informe ${docNumber(report)} con sus fotografías. Los reportes diarios de los técnicos no se tocan.`}
+          onClose={() => setDeleteOpen(false)}
+          onConfirm={async (typed) => {
+            await WorkReportsApi.remove(project.id, reportId, typed);
+            qc.invalidateQueries({ queryKey: ["work-reports", project.id] });
+            setDeleteOpen(false);
+            onClose();
+          }}
+        />
+      )}
+      {message?.text &&<p className={`text-sm ${message.kind === "ok" ? "text-green-700" : "text-red-600"}`}>{message.text}</p>}
 
       <div className="card">
         <div className="text-sm font-semibold text-slate-700">
@@ -1133,6 +1231,113 @@ function ImportDailyPhotos({ project, reportId, onClose, onDone }: { project: Pr
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// No. de presupuesto: se elige del Odoo conectado (o se escribe si no está en Odoo)
+// ---------------------------------------------------------------------------
+
+/**
+ * El presupuesto se guarda en el proyecto (Finanzas) y de ahí pasa al informe, al Anexo I y a la
+ * hoja de entrega. Elegirlo de Odoo además vincula el proyecto al presupuesto (monto y estado se
+ * sincronizan solos). Es obligatorio para finalizar el informe.
+ */
+function QuotationPicker({ projectId }: { projectId: string }) {
+  const { user } = useAuth();
+  const qc = useQueryClient();
+  const isAdmin = user?.role === "ADMIN";
+  const { data: project } = useQuery({ queryKey: ["project", projectId], queryFn: () => ProjectsApi.get(projectId) });
+  const current = project?.financial?.quotationNumber ?? "";
+  const linked = !!project?.financial?.odooOrderId;
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const [manual, setManual] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const search = useQuery({
+    queryKey: ["odoo-quotation-search", q],
+    queryFn: () => OdooApi.quotations({ q: q || undefined, pageSize: 8 }),
+    enabled: open,
+    retry: false,
+  });
+
+  async function run(fn: () => Promise<unknown>, ok: string) {
+    setBusy(true);
+    setMsg(null);
+    try {
+      await fn();
+      await qc.invalidateQueries({ queryKey: ["project", projectId] });
+      setMsg({ ok: true, text: ok });
+      setOpen(false);
+    } catch (e) {
+      setMsg({ ok: false, text: apiErrorMessage(e) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div>
+      <span className="mb-1 block text-xs font-medium text-slate-500">No. de presupuesto autorizado *</span>
+      <div className="flex flex-wrap items-center gap-2">
+        {current ? (
+          <span className="rounded-lg border border-green-300 bg-green-50 px-3 py-2 font-mono text-sm font-semibold text-green-800">
+            {current}
+            {linked && <span className="ml-1 font-sans text-[11px] font-normal text-green-700">· vinculado a Odoo</span>}
+          </span>
+        ) : (
+          <span className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800">Sin presupuesto: obligatorio para finalizar</span>
+        )}
+        {isAdmin && (
+          <button type="button" className="btn-secondary" onClick={() => setOpen((v) => !v)}>
+            {current ? "Cambiar" : "Elegir de Odoo"}
+          </button>
+        )}
+      </div>
+      {!isAdmin && !current && <span className="mt-1 block text-[11px] text-slate-500">Un administrador debe elegir el presupuesto.</span>}
+      {open && (
+        <div className="mt-2 space-y-2 rounded-lg border bg-white p-2 shadow-sm">
+          <input className="input" autoFocus placeholder="Buscar en Odoo por número o cliente (p. ej. S01495 o el nombre del cliente)" value={q} onChange={(e) => setQ(e.target.value)} />
+          {search.isLoading && <p className="text-xs text-slate-400">Buscando en Odoo…</p>}
+          {search.isError && <p className="text-xs text-red-600">No se pudo consultar Odoo: {apiErrorMessage(search.error)}. Puede escribirlo abajo.</p>}
+          <div className="max-h-64 divide-y overflow-y-auto">
+            {search.data?.quotations.map((o) => (
+              <button
+                key={o.id}
+                type="button"
+                disabled={busy || (!!o.project && o.project.id !== projectId)}
+                className="flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left text-sm hover:bg-sky-50 disabled:cursor-not-allowed disabled:opacity-50"
+                onClick={() => run(() => OdooApi.link(o.id, projectId), `Presupuesto ${o.number} vinculado. Pasa solo al Anexo I.`)}
+                title={o.project && o.project.id !== projectId ? `Ya está vinculado a ${o.project.code}` : "Usar este presupuesto"}
+              >
+                <span>
+                  <b className="font-mono">{o.number}</b> · {o.partnerName ?? "—"}
+                  <span className="block text-[11px] text-slate-500">
+                    {o.stateLabel} · {o.currency} {o.amountTotal.toLocaleString("es-GT", { minimumFractionDigits: 2 })}
+                    {o.project ? ` · proyecto ${o.project.code}` : ""}
+                  </span>
+                </span>
+                <span className="text-xs font-semibold text-brand-700">Usar</span>
+              </button>
+            ))}
+            {search.data && search.data.quotations.length === 0 && <p className="px-2 py-2 text-xs text-slate-400">Sin resultados en Odoo.</p>}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 border-t pt-2">
+            <input className="input max-w-[200px]" placeholder="O escríbalo a mano" value={manual} onChange={(e) => setManual(e.target.value)} />
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={busy || !manual.trim()}
+              onClick={() => run(() => ProjectsApi.updateFinancial(projectId, { quotationNumber: manual.trim() }), `Presupuesto ${manual.trim()} guardado.`)}
+            >
+              Guardar
+            </button>
+          </div>
+        </div>
+      )}
+      {msg && <p className={`mt-1 text-xs ${msg.ok ? "text-green-700" : "text-red-600"}`}>{msg.text}</p>}
     </div>
   );
 }

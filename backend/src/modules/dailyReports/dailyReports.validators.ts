@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { equipmentListSchema } from "../../lib/equipment";
 
 export const obstacleInputSchema = z.object({
   type: z.string().min(2),
@@ -27,6 +28,9 @@ export const saveDraftSchema = z.object({
   obstacle: obstacleInputSchema.optional(),
   nextDayObjective: z.string().optional(),
   additionalComments: z.string().optional(),
+  // Equipos instalados (modelo y número de serie) y fases que el técnico marcó como completadas.
+  equipment: equipmentListSchema.optional(),
+  completedPhaseIds: z.array(z.string().min(1).max(40)).max(60).optional(),
 });
 
 export const submitReportSchema = saveDraftSchema

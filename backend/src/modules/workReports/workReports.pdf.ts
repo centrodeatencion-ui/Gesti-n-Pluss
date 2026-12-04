@@ -11,6 +11,8 @@ import { renderHtmlToPdf } from "../../lib/pdfRenderer";
 import { PDF_TIME_ZONE } from "../pdf/pdf.templates";
 import { esc } from "../pdf/pdf.templates";
 import { informeTemplate, InformeData, InformeDay, InformeKind, PdfPhoto } from "./workReports.template";
+import { filledEquipment, mergeEquipment, readEquipment } from "../../lib/equipment";
+import { informeDocx } from "./workReports.docx";
 
 // ---------------------------------------------------------------------------
 // Formatos
@@ -25,7 +27,7 @@ export function dateInGT(d: Date): string {
   const [y, m, day] = d.toLocaleDateString("en-CA", { timeZone: PDF_TIME_ZONE }).split("-");
   return `${day}-${m}-${y}`;
 }
-const longDateTime = (d: Date) => d.toLocaleString("es-GT", { dateStyle: "long", timeStyle: "short", timeZone: PDF_TIME_ZONE });
+export const longDateTime = (d: Date) => d.toLocaleString("es-GT", { dateStyle: "long", timeStyle: "short", timeZone: PDF_TIME_ZONE });
 const shortDateTime = (d: Date) => d.toLocaleString("es-GT", { dateStyle: "short", timeStyle: "short", timeZone: PDF_TIME_ZONE });
 const timeOnly = (d?: Date | null) => (d ? d.toLocaleTimeString("es-GT", { hour: "2-digit", minute: "2-digit", timeZone: PDF_TIME_ZONE }) : null);
 const weekday = (d: Date) => {
@@ -69,7 +71,7 @@ export async function trimmedLogo(input: Buffer | string, maxSize = 1400): Promi
   }
 }
 
-async function logoUri(logoPath: string | null): Promise<string> {
+export async function logoUri(logoPath: string | null): Promise<string> {
   if (!logoPath) return "";
   try {
     return `data:image/png;base64,${(await trimmedLogo(absolutePath(logoPath), 1000)).toString("base64")}`;
@@ -110,7 +112,7 @@ function addLink(doc: PDFDocument, page: PDFPage, x: number, y: number, w: numbe
  * enlace) a la izquierda, y "INF-000001 · Página n de N" a la derecha. Antes quita páginas finales
  * vacías (salvaguarda contra hojas en blanco al final del documento).
  */
-async function finishPdf(pdf: Buffer, docNumber: string): Promise<Buffer> {
+export async function finishPdf(pdf: Buffer, docNumber: string, opts: { cover?: boolean } = {}): Promise<Buffer> {
   const doc = await PDFDocument.load(pdf);
   while (doc.getPageCount() > 1 && pageIsEmpty(doc, doc.getPage(doc.getPageCount() - 1))) {
     doc.removePage(doc.getPageCount() - 1);
@@ -135,9 +137,12 @@ async function finishPdf(pdf: Buffer, docNumber: string): Promise<Buffer> {
   ];
 
   const pages = doc.getPages();
-  const total = pages.length - 1;
-  pages.forEach((page, i) => {
-    if (i === 0) return;
+  // Con portada (informes) la primera hoja no lleva pie ni cuenta; sin portada (acta) se numeran todas.
+  const cover = opts.cover ?? true;
+  const total = cover ? pages.length - 1 : pages.length;
+  pages.forEach((page, idx) => {
+    if (cover && idx === 0) return;
+    const i = cover ? idx : idx + 1;
     const { width } = page.getSize();
     // Márgenes iguales a ambos lados: el pie queda centrado en la hoja.
     const left = 20 * 2.835;
@@ -172,7 +177,7 @@ async function finishPdf(pdf: Buffer, docNumber: string): Promise<Buffer> {
 // Datos comunes
 // ---------------------------------------------------------------------------
 
-async function loadProject(projectId: string) {
+export async function loadProject(projectId: string) {
   const project = await prisma.project.findUnique({
     where: { id: projectId },
     include: {
@@ -190,7 +195,7 @@ async function loadProject(projectId: string) {
 type ProjectCtx = Awaited<ReturnType<typeof loadProject>>;
 
 /** Contacto del cliente que firma de recibido: el del proyecto, si no el principal, si no el primero. */
-function clientContact(project: ProjectCtx) {
+export function clientContact(project: ProjectCtx) {
   return project.primaryContact ?? project.client.contacts.find((c) => c.isPrimary) ?? project.client.contacts[0] ?? null;
 }
 
@@ -199,8 +204,17 @@ const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCa
 function siteText(site: string | null, project: ProjectCtx): string {
   // La dirección del proyecto solo se agrega si aporta algo distinto del nombre del sitio.
   const address = project.locationAddress && (!site || norm(project.locationAddress) !== norm(site)) ? project.locationAddress : null;
-  const parts = [site, address].filter(Boolean) as string[];
-  if (project.locationLat != null && project.locationLng != null) parts.push(`${project.locationLat.toFixed(6)}, ${project.locationLng.toFixed(6)}`);
+  // Una sola coordenada: si el sitio o la dirección ya traen una, no se repite la del mapa del proyecto.
+  const isCoords = (s: string) => /^\s*-?\d{1,3}(\.\d+)?\s*,\s*-?\d{1,3}(\.\d+)?\s*$/.test(s);
+  const parts: string[] = [];
+  for (const p of [site, address]) {
+    if (!p) continue;
+    if (isCoords(p) && parts.some(isCoords)) continue;
+    parts.push(p);
+  }
+  if (project.locationLat != null && project.locationLng != null && !parts.some(isCoords)) {
+    parts.push(`${project.locationLat.toFixed(6)}, ${project.locationLng.toFixed(6)}`);
+  }
   return parts.join("\n") || "—";
 }
 
@@ -222,7 +236,9 @@ async function dailyToDay(r: {
   technician: { name: string };
   photos: { filePath: string; category: string; description: string | null; createdAt: Date }[];
   obstacles: { description: string; type: string }[];
-}): Promise<InformeDay> {
+  equipment: unknown;
+  completedPhaseIds: unknown;
+}, phaseNames: Map<string, string> = new Map()): Promise<InformeDay> {
   const photos: PdfPhoto[] = [];
   for (const p of r.photos) {
     const ph = await photo(p.filePath);
@@ -243,6 +259,8 @@ async function dailyToDay(r: {
     schedule: start ? `Jornada: ${start}${end ? ` – ${end}` : ""}` : null,
     progress: `Avance del día ${Number(r.dailyProgressPercent)} % · acumulado ${Number(r.accumulatedProgressPercent)} %`,
     works: lines(r.activities),
+    tasksDone: (Array.isArray(r.completedPhaseIds) ? (r.completedPhaseIds as string[]) : []).map((id) => phaseNames.get(id)).filter((n): n is string => !!n),
+    equipment: filledEquipment(readEquipment(r.equipment)),
     observations,
     photos,
   };
@@ -269,7 +287,15 @@ function slug(text: string): string {
 
 export type WorkReportMode = "INFORME" | "AVANCE" | "FINAL";
 
-export async function buildWorkReportPdf(projectId: string, reportId: string, mode: WorkReportMode, issuedBy: string): Promise<{ buffer: Buffer; fileName: string }> {
+export type ExportFormat = "pdf" | "docx";
+
+export async function buildWorkReportPdf(
+  projectId: string,
+  reportId: string,
+  mode: WorkReportMode,
+  issuedBy: string,
+  format: ExportFormat = "pdf"
+): Promise<{ buffer: Buffer; fileName: string }> {
   const report = await prisma.workReport.findUnique({
     where: { id: reportId },
     include: { photos: { orderBy: [{ category: "asc" }, { sortOrder: "asc" }, { createdAt: "asc" }] }, createdBy: { select: { name: true } } },
@@ -300,7 +326,8 @@ export async function buildWorkReportPdf(projectId: string, reportId: string, mo
           include: DAILY_INCLUDE,
           orderBy: { reportDate: "asc" },
         });
-  for (const r of dailyRows) days.push(await dailyToDay(r));
+  const phaseNames = new Map(project.phases.map((ph) => [ph.id, ph.name]));
+  for (const r of dailyRows) days.push(await dailyToDay(r, phaseNames));
 
   // Personal: el del informe + técnicos que aparecen en la bitácora, con días en sitio.
   const daysByName = new Map<string, number>();
@@ -325,6 +352,7 @@ export async function buildWorkReportPdf(projectId: string, reportId: string, mo
     ["Cliente", `${project.client.name}${contact ? `\nAtención: ${contact.name}${contact.position ? `, ${contact.position}` : ""}` : ""}`],
     ["Sitio de trabajo", siteText(report.site, project)],
     ...(report.serviceName ? ([["Servicio", report.serviceName]] as [string, string][]) : []),
+    ...(report.serviceId ? ([["ID de servicio", report.serviceId]] as [string, string][]) : []),
     ["Proyecto", `${project.name} (${project.code})`],
     ...(leader ? ([["Líder del proyecto", leader]] as [string, string][]) : []),
     ...(responsible.length ? ([["Técnico responsable", responsible.join(", ")]] as [string, string][]) : []),
@@ -342,6 +370,9 @@ export async function buildWorkReportPdf(projectId: string, reportId: string, mo
     .filter((level) => Array.isArray(level) && level.length)
     .map((level) => level.filter((n) => n?.title).map((n) => ({ title: n.title!, detail: n.detail ?? "" })))
     .filter((level) => level.length);
+  // Equipos: los del informe; si aún no se cargaron, los que registraron los técnicos en la bitácora.
+  const ownEquipment = filledEquipment(readEquipment(report.equipment));
+  const equipment = ownEquipment.length ? ownEquipment : mergeEquipment(...days.map((d) => d.equipment));
 
   const banner =
     mode === "AVANCE"
@@ -371,6 +402,7 @@ export async function buildWorkReportPdf(projectId: string, reportId: string, mo
     general,
     technical,
     architecture,
+    equipment,
     finishedOn: closedText,
     progressPercent: mode === "INFORME" ? null : progress,
     phases: mode === "INFORME" ? [] : project.phases.map((p) => ({ name: p.name, status: p.status, percent: Number(p.percent) })),
@@ -394,16 +426,23 @@ export async function buildWorkReportPdf(projectId: string, reportId: string, mo
     dates,
   };
 
-  const buffer = await finishPdf(await renderHtmlToPdf(informeTemplate(data), { cssPageMargins: true }), docNumber);
   const prefix = mode === "AVANCE" ? "Avance-" : mode === "FINAL" ? "Final-" : "";
-  return { buffer, fileName: `${docNumber}-${prefix}${slug(`${report.title} ${report.site ?? ""}`) || "informe"}.pdf` };
+  const base = `${docNumber}-${prefix}${slug(`${report.title} ${report.site ?? ""}`) || "informe"}`;
+  if (format === "docx") return { buffer: await informeDocx(data), fileName: `${base}.docx` };
+  const buffer = await finishPdf(await renderHtmlToPdf(informeTemplate(data), { cssPageMargins: true }), docNumber);
+  return { buffer, fileName: `${base}.pdf` };
 }
 
 // ---------------------------------------------------------------------------
 // Informe del día (reporte diario del técnico en formato de informe)
 // ---------------------------------------------------------------------------
 
-export async function buildDailyInformePdf(projectId: string, dailyReportId: string, issuedBy: string): Promise<{ buffer: Buffer; fileName: string }> {
+export async function buildDailyInformePdf(
+  projectId: string,
+  dailyReportId: string,
+  issuedBy: string,
+  format: ExportFormat = "pdf"
+): Promise<{ buffer: Buffer; fileName: string }> {
   const r = await prisma.dailyReport.findUnique({ where: { id: dailyReportId }, include: DAILY_INCLUDE });
   if (!r || r.projectId !== projectId) throw HttpError.notFound("Informe del día no encontrado.");
   const project = await loadProject(projectId);
@@ -412,7 +451,7 @@ export async function buildDailyInformePdf(projectId: string, dailyReportId: str
   const now = new Date();
   const key = dateOnly(r.reportDate).split("-").reverse().join("");
   const docNumber = `RD-${project.code}-${key}`;
-  const day = await dailyToDay(r);
+  const day = await dailyToDay(r, new Map(project.phases.map((ph) => [ph.id, ph.name])));
   const contact = clientContact(project);
   const leader = general ? [general.leaderName, general.leaderArea].filter(Boolean).join(" | ") : "";
 
@@ -436,6 +475,7 @@ export async function buildDailyInformePdf(projectId: string, dailyReportId: str
     ],
     technical: [],
     architecture: [],
+    equipment: [],
     finishedOn: null,
     progressPercent: Number(r.accumulatedProgressPercent),
     phases: [],
@@ -463,6 +503,7 @@ export async function buildDailyInformePdf(projectId: string, dailyReportId: str
     dates: dateOnly(r.reportDate),
   };
 
+  if (format === "docx") return { buffer: await informeDocx(data), fileName: `${docNumber}-${slug(r.technician.name)}.docx` };
   const buffer = await finishPdf(await renderHtmlToPdf(informeTemplate(data), { cssPageMargins: true }), docNumber);
   return { buffer, fileName: `${docNumber}-${slug(r.technician.name)}.pdf` };
 }

@@ -20,6 +20,7 @@ export const updateUserSchema = z.object({
   dpi: z.string().min(6).max(20).optional(),
   role: z.enum(["ADMIN", "TECHNICIAN", "MANAGER"]).optional(),
   active: z.boolean().optional(),
+  isSuperAdmin: z.boolean().optional(),
 });
 
 export const userFiltersSchema = z.object({

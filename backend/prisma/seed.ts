@@ -15,6 +15,8 @@ const PROJECT_TYPES = [
   { code: "OTRO", name: "Otro", description: "Otros proyectos no clasificados." },
 ];
 
+// Una plantilla por tipo de proyecto (la clave es el código del tipo; "STARLINK + UCG" es una variante).
+// Solo se crean las que no existen: no se tocan las ya creadas o editadas.
 const PHASE_TEMPLATES: Record<string, { name: string; order: number; defaultPercent: number }[]> = {
   CCTV: [
     { name: "Levantamiento", order: 1, defaultPercent: 10 },
@@ -45,7 +47,71 @@ const PHASE_TEMPLATES: Record<string, { name: string; order: number; defaultPerc
     { name: "Documentación", order: 6, defaultPercent: 5 },
     { name: "Entrega", order: 7, defaultPercent: 5 },
   ],
+  // Mismas fases que la plantilla de informe Starlink (frontend workReportTemplates.ts).
+  STARLINK: steps([
+    ["Visita técnica y análisis de obstrucciones (app Starlink)", 5],
+    ["Instalación de soporte o mástil para la antena", 10],
+    ["Montaje, nivelación y orientación de la antena", 15],
+    ["Tendido, canalización y protección del cable", 15],
+    ["Instalación y activación del router Starlink", 10],
+    ["Instalación y configuración del router MikroTik", 15],
+    ["Configuración de red WiFi / LAN del cliente", 5],
+    ["Registro de equipos (modelo y número de serie)", 5],
+    ["Pruebas de velocidad, latencia y conectividad", 10],
+    ["Entrega del servicio y acta de entrega firmada", 10],
+  ]),
+  "STARLINK + UCG": steps([
+    ["Visita técnica y análisis de obstrucciones (app Starlink)", 5],
+    ["Instalación de soporte o mástil para la antena", 10],
+    ["Montaje, nivelación y orientación de la antena", 10],
+    ["Tendido, canalización y protección del cable", 10],
+    ["Instalación y activación del router Starlink (modo bypass)", 10],
+    ["Instalación y configuración del router MikroTik", 10],
+    ["Instalación de UniFi Cloud Gateway (WAN, LAN, DHCP e IP pública)", 10],
+    ["Configuración de redes LAN/WLAN y VLAN", 10],
+    ["Reglas de firewall y políticas de navegación", 5],
+    ["Registro de equipos (modelo y número de serie)", 5],
+    ["Pruebas de velocidad, latencia y conectividad", 5],
+    ["Entrega del servicio y acta de entrega firmada", 10],
+  ]),
+  CABL: steps([
+    ["Levantamiento y diseño de puntos", 10],
+    ["Canalización y ductería", 25],
+    ["Tendido de cable", 25],
+    ["Terminación de puntos y gabinete", 20],
+    ["Etiquetado y certificación", 15],
+    ["Ordenamiento y entrega", 5],
+  ]),
+  ELEC: steps([
+    ["Levantamiento y cálculo de cargas", 10],
+    ["Compra de materiales", 10],
+    ["Canalización y tubería", 20],
+    ["Cableado eléctrico", 25],
+    ["Tableros, breakers y tierra física", 20],
+    ["Pruebas y mediciones", 10],
+    ["Entrega", 5],
+  ]),
+  MANT: steps([
+    ["Diagnóstico inicial", 15],
+    ["Limpieza y revisión de equipos", 30],
+    ["Ajustes, correcciones y reemplazos", 30],
+    ["Pruebas de funcionamiento", 15],
+    ["Informe y entrega", 10],
+  ]),
+  SIS: steps([
+    ["Levantamiento de requerimientos", 10],
+    ["Diseño de la solución", 15],
+    ["Compra de equipos", 15],
+    ["Instalación", 25],
+    ["Configuración", 20],
+    ["Pruebas y capacitación", 10],
+    ["Entrega", 5],
+  ]),
 };
+
+function steps(list: [string, number][]) {
+  return list.map(([name, defaultPercent], i) => ({ name, order: i + 1, defaultPercent }));
+}
 
 async function main() {
   console.log("Sembrando tipos de proyecto...");
@@ -61,7 +127,7 @@ async function main() {
 
   console.log("Sembrando plantillas de fases...");
   for (const [code, items] of Object.entries(PHASE_TEMPLATES)) {
-    const projectTypeId = typeMap.get(code);
+    const projectTypeId = typeMap.get(code.split(" ")[0]);
     const existing = await prisma.phaseTemplate.findFirst({ where: { name: `Plantilla estándar ${code}` } });
     if (!existing) {
       await prisma.phaseTemplate.create({

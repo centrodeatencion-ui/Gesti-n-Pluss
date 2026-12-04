@@ -7,6 +7,8 @@ export interface User {
   phone?: string | null;
   dpi?: string | null;
   role: Role;
+  /** Super administrador: único que puede eliminar definitivamente proyectos e informes. */
+  isSuperAdmin?: boolean;
   active?: boolean;
   lastLoginAt?: string | null;
 }
@@ -68,6 +70,8 @@ export interface WorkReport {
   title: string;
   site: string | null;
   serviceName: string | null;
+  /** ID de servicio (ingreso manual); pasa al Anexo I. */
+  serviceId?: string | null;
   leaderName: string | null;
   leaderArea: string | null;
   contractor: string;
@@ -81,12 +85,158 @@ export interface WorkReport {
   templateKey?: string | null;
   technicalData?: { label: string; value: string; hint?: string }[];
   architecture?: { title: string; detail: string }[][];
+  equipment?: Equipment[];
   status: "DRAFT" | "FINAL";
   createdBy: { id: string; name: string };
   createdAt: string;
   updatedAt: string;
   photos?: WorkReportPhoto[];
   _count?: { photos: number };
+}
+
+/** Equipo instalado (modelo y número de serie). */
+export interface Equipment {
+  name: string;
+  brand?: string;
+  model?: string;
+  serial?: string;
+  quantity?: number;
+  location?: string;
+}
+
+export type DeliveryActStatus = "DRAFT" | "SENT" | "SIGNED";
+
+export interface DeliveryAnnex {
+  /** AAAA-MM-DD */
+  date?: string;
+  serviceName?: string;
+  serviceId?: string;
+  quoteNumber?: string;
+  place?: string;
+  client?: string;
+  contactTech?: string;
+  phone?: string;
+  email?: string;
+  address?: string;
+  product?: string;
+  installAddress?: string;
+  installDetail?: string;
+  services?: { quantity?: string; description?: string; monthlyFee?: string }[];
+  duration?: string;
+  billing?: { name?: string; nit?: string; address?: string; phone?: string };
+  loanEquipment?: { quantity?: string; description?: string; value?: string }[];
+  clientLegalRep?: string;
+  plusLegalRep?: string;
+}
+
+export interface DeliveryActInput {
+  actDate: string;
+  installationNumber?: string | null;
+  serviceType?: string | null;
+  deliveryAddress?: string | null;
+  /** IP pública con prefijo ("190.56.10.20/30") o "No aplica". */
+  publicIp?: string | null;
+  gateway?: string | null;
+  worksDone?: string | null;
+  equipment?: Equipment[];
+  clientSignerName?: string | null;
+  clientSignerPosition?: string | null;
+  clientSignerEmail?: string | null;
+  clientItName?: string | null;
+  clientItPosition?: string | null;
+  technicianName?: string | null;
+  technicianPosition?: string | null;
+  engineerName?: string | null;
+  includeAnnex?: boolean;
+  annex?: DeliveryAnnex;
+}
+
+export interface DeliveryAct extends Omit<DeliveryActInput, "actDate"> {
+  id: string;
+  number: number;
+  projectId: string;
+  status: DeliveryActStatus;
+  actDate: string;
+  technicianSignaturePath?: string | null;
+  engineerSignaturePath?: string | null;
+  sentAt?: string | null;
+  sentTo?: string | null;
+  viewedAt?: string | null;
+  linkExpiresAt?: string | null;
+  signedAt?: string | null;
+  signedName?: string | null;
+  signedPosition?: string | null;
+  conformity?: "SI" | "NO" | null;
+  clientComments?: string | null;
+  signerIp?: string | null;
+  signerUserAgent?: string | null;
+  signedPdfSha256?: string | null;
+  createdBy: { name: string; email: string };
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DeliveryActDefaults extends DeliveryActInput {
+  clientEmails: { name: string; email: string; position?: string | null }[];
+  /** Anexo I del proyecto (paso 2), si ya existe. */
+  projectAnnex?: { status: AnnexStatus; number: number } | null;
+}
+
+// ---- Anexo I (paso 2 del proceso Starlink) ----
+export type AnnexStatus = "DRAFT" | "COMPLETED" | "SENT" | "SIGNED";
+
+export interface ServiceAnnex {
+  id: string;
+  number: number;
+  docNumber: string;
+  projectId: string;
+  status: AnnexStatus;
+  annexDate: string;
+  data: DeliveryAnnex;
+  completedAt?: string | null;
+  completedBy?: { name: string } | null;
+  sentAt?: string | null;
+  sentTo?: string | null;
+  signerEmail?: string | null;
+  viewedAt?: string | null;
+  linkExpiresAt?: string | null;
+  signedAt?: string | null;
+  signedName?: string | null;
+  signedPosition?: string | null;
+  signerIp?: string | null;
+  signerUserAgent?: string | null;
+  signedPdfSha256?: string | null;
+  createdBy: { name: string; email: string };
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ---- Proceso Starlink: instalación → informe → Anexo I → hoja de entrega ----
+export type ProcessStepKey = "install" | "report" | "annex" | "act";
+export interface ProcessStep {
+  key: ProcessStepKey;
+  label: string;
+  state: "done" | "current" | "pending";
+  detail: string;
+}
+export interface ProjectProcess {
+  projectId: string;
+  code: string;
+  name: string;
+  clientName: string;
+  status: string;
+  progress: number;
+  processPercent: number;
+  currentStep: ProcessStepKey | null;
+  currentLabel: string;
+  completed: boolean;
+  steps: ProcessStep[];
+}
+export interface StarlinkBoard {
+  total: number;
+  averageProcess: number;
+  byStep: Record<ProcessStepKey | "completed", number>;
+  projects: ProjectProcess[];
 }
 
 export interface DailyPhotoOption {
@@ -255,6 +405,8 @@ export interface DailyReport {
   needsSupport: boolean;
   nextDayObjective?: string | null;
   additionalComments?: string | null;
+  equipment?: Equipment[];
+  completedPhaseIds?: string[];
   status: ReportStatus;
   correctionRequested?: boolean;
   correctionComment?: string | null;

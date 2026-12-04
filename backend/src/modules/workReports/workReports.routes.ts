@@ -1,6 +1,6 @@
 import { Router, Request, Response } from "express";
 import { z } from "zod";
-import { requireAdminOrManager, requireRole } from "../../middleware/auth";
+import { requireAdminOrManager, requireRole, requireSuperAdmin } from "../../middleware/auth";
 import { uploadPhotos as uploadPhotosMiddleware } from "../../middleware/upload";
 import { asyncHandler, HttpError } from "../../utils/httpError";
 import { absolutePath } from "../../lib/storage";
@@ -24,10 +24,14 @@ async function userName(id: string) {
   return (await prisma.user.findUnique({ where: { id }, select: { name: true } }))?.name ?? "—";
 }
 
+/** ?format=docx genera la versión Word editable con los mismos datos que el PDF. */
+const formatOf = (req: Request) => (req.query.format === "docx" ? "docx" : "pdf") as "pdf" | "docx";
+
 function sendPdf(req: Request, res: Response, buffer: Buffer, fileName: string) {
-  res.setHeader("Content-Type", "application/pdf");
-  // ?inline=1 abre el PDF en el navegador ("Ver"); si no, se descarga.
-  res.setHeader("Content-Disposition", `${req.query.inline ? "inline" : "attachment"}; filename="${fileName}"`);
+  const docx = fileName.endsWith(".docx");
+  res.setHeader("Content-Type", docx ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : "application/pdf");
+  // ?inline=1 abre el PDF en el navegador ("Ver"); si no, se descarga. Word siempre se descarga.
+  res.setHeader("Content-Disposition", `${req.query.inline && !docx ? "inline" : "attachment"}; filename="${fileName}"`);
   res.setHeader("Cache-Control", "no-store");
   res.send(buffer);
 }
@@ -49,8 +53,9 @@ router.get(
       const own = await prisma.dailyReport.findFirst({ where: { id: p(req).dailyId, projectId: p(req).id, technicianId: req.user!.sub }, select: { id: true } });
       if (!own) throw HttpError.notFound("Informe del día no encontrado.");
     }
-    const { buffer, fileName } = await buildDailyInformePdf(p(req).id, p(req).dailyId, await userName(req.user!.sub));
-    await recordAudit({ userId: req.user!.sub, action: "GENERATE_REPORT", resourceType: "DailyReport", resourceId: p(req).dailyId, ipAddress: req.ip, metadata: { type: "daily-informe" } });
+    const format = formatOf(req);
+    const { buffer, fileName } = await buildDailyInformePdf(p(req).id, p(req).dailyId, await userName(req.user!.sub), format);
+    await recordAudit({ userId: req.user!.sub, action: "GENERATE_REPORT", resourceType: "DailyReport", resourceId: p(req).dailyId, ipAddress: req.ip, metadata: { type: "daily-informe", format } });
     sendPdf(req, res, buffer, fileName);
   })
 );
@@ -69,6 +74,13 @@ router.get(
   "/daily-photos",
   asyncHandler(async (req: Request, res: Response) => {
     res.json({ photos: await service.listDailyPhotos(p(req).id) });
+  })
+);
+
+router.get(
+  "/daily-equipment",
+  asyncHandler(async (req: Request, res: Response) => {
+    res.json({ equipment: await service.dailyEquipment(p(req).id) });
   })
 );
 
@@ -121,6 +133,18 @@ router.delete(
   asyncHandler(async (req: Request, res: Response) => {
     await service.archiveWorkReport(p(req).id, p(req).reportId);
     await recordAudit({ userId: req.user!.sub, action: "ARCHIVE_WORK_REPORT", resourceType: "WorkReport", resourceId: p(req).reportId, ipAddress: req.ip });
+    res.status(204).end();
+  })
+);
+
+/** Eliminación definitiva (super administrador) confirmando con el título exacto del informe. */
+router.post(
+  "/:reportId/delete",
+  requireSuperAdmin,
+  asyncHandler(async (req: Request, res: Response) => {
+    const { confirmName } = z.object({ confirmName: z.string().min(1, "Escriba el nombre del informe para confirmar.") }).parse(req.body ?? {});
+    const r = await service.deleteWorkReport(p(req).id, p(req).reportId, confirmName);
+    await recordAudit({ userId: req.user!.sub, action: "DELETE_WORK_REPORT", resourceType: "WorkReport", resourceId: r.id, ipAddress: req.ip, metadata: { number: r.number, title: r.title } });
     res.status(204).end();
   })
 );
@@ -198,8 +222,9 @@ router.get(
   "/:reportId/pdf",
   asyncHandler(async (req: Request, res: Response) => {
     const mode = modeSchema.parse(req.query.mode ?? undefined).toUpperCase() as "INFORME" | "AVANCE" | "FINAL";
-    const { buffer, fileName } = await buildWorkReportPdf(p(req).id, p(req).reportId, mode, await userName(req.user!.sub));
-    await recordAudit({ userId: req.user!.sub, action: "GENERATE_REPORT", resourceType: "WorkReport", resourceId: p(req).reportId, ipAddress: req.ip, metadata: { type: `work-report-${mode.toLowerCase()}` } });
+    const format = formatOf(req);
+    const { buffer, fileName } = await buildWorkReportPdf(p(req).id, p(req).reportId, mode, await userName(req.user!.sub), format);
+    await recordAudit({ userId: req.user!.sub, action: "GENERATE_REPORT", resourceType: "WorkReport", resourceId: p(req).reportId, ipAddress: req.ip, metadata: { type: `work-report-${mode.toLowerCase()}`, format } });
     sendPdf(req, res, buffer, fileName);
   })
 );

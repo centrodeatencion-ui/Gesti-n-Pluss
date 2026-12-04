@@ -150,6 +150,42 @@ página, antes y después lado a lado y observaciones. Código: `backend/src/mod
 - **✔ Finalizar reporte** (administración): cierra el informe como FINAL y concluye el proyecto
   (Finalizado, avance 100 %, historial de estados). El PDF muestra "FINALIZADO" en portada y datos.
 
+### Equipos, avance por tareas y acta de entrega digital (02/12/2026)
+
+- **Equipos instalados** (marca, modelo, número de serie, cantidad, ubicación): en el reporte diario del
+  técnico, en el informe general ("Traer los que registraron los técnicos") y en el acta. Las plantillas
+  proponen los equipos típicos; Starlink: kit de antena, router Starlink, **router MikroTik** y, con UCG,
+  **UniFi Cloud Gateway**. El PDF muestra la tabla "Equipos instalados".
+- **Avance por tareas**: las fases son una lista para tachar. El técnico las tacha en su reporte diario
+  (el avance del día y el acumulado se calculan solos) y administración en la pestaña Fases. El avance del
+  proyecto es la suma del peso de las fases completadas (nunca borra avance reportado a mano).
+- **Starlink**: se quitó todo lo de VPN (no se realiza).
+- **Entrega y aceptación** (pestaña del proyecto): acta con el formato de la hoja de Plusservice y
+  Anexo I opcional (servicio, facturación, equipo en comodato). Se envía por correo con un enlace personal
+  (`/firma/<enlace>`, 30 días); el cliente indica su conformidad y firma en pantalla. Al firmar se genera el
+  PDF con la constancia (nombre, fecha, IP, dispositivo, huella SHA-256 de la firma) y se envía al cliente y a
+  Plus Service. Código: `backend/src/modules/deliveryActs/`. Requiere la regla *Bypass* de Cloudflare para
+  `/firma` (ver `docs/PUBLICAR_REPORTES.md`, paso 7).
+
+### Proceso Starlink: informe → Anexo I → hoja de entrega (03/12/2026)
+
+- **Proceso**: instalación (fases) → informe técnico finalizado → Anexo I firmado → hoja de entrega firmada.
+  Se ve en la página del proyecto (barra de pasos; cada paso abre su pestaña) y en el **Dashboard**
+  (panel "Proceso Starlink": cuántos proyectos hay en cada paso y el avance de cada uno). Avance del proceso =
+  instalación 40 % + informe 20 % + Anexo I 20 % + hoja de entrega 20 %. Código: `deliveryActs/process.service.ts`.
+- **Informe**: pide el **No. de presupuesto** (se elige del Odoo conectado y queda vinculado, o se escribe) y
+  el **ID de servicio** (manual). Sin presupuesto no se puede finalizar.
+- **Anexo I** (pestaña propia, solo Starlink): lo llena un administrador con las mismas casillas de la hoja de
+  papel. Estados: borrador → completo → enviado → firmado. Se descarga en PDF y se envía al cliente para que su
+  representante legal lo firme en línea (`/firma/anexo/<enlace>`, mismo Bypass de Cloudflare que `/firma`).
+  Código: `deliveryActs/annex.service.ts` y `annex.routes.ts`.
+- **Se llena una sola vez**: cliente, NIT, direcciones, presupuesto, ID de servicio, equipos con número de serie,
+  IP pública y puerta de enlace (filas "Dirección IP pública" / "Puerta de enlace" del detalle técnico del
+  informe) pasan solos al Anexo I y a la hoja de entrega mientras no se hayan enviado. Solo se completan campos
+  vacíos y se agregan equipos faltantes; no se pisa lo escrito a mano.
+- La **hoja de entrega** de un proyecto Starlink no se puede enviar hasta que el Anexo I esté completo. Si el
+  anexo aún no está firmado, va adjunto y el cliente firma ambos; si ya se firmó aparte, no se repite.
+
 ## Pendiente / siguientes iteraciones sugeridas
 
 - Exportación a Excel/CSV desde el dashboard.

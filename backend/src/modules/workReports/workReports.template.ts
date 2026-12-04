@@ -1,6 +1,20 @@
 import fs from "node:fs";
 import path from "node:path";
 import { esc } from "../pdf/pdf.templates";
+import type { EquipmentItem } from "../../lib/equipment";
+
+/** Tabla de equipos (también la usa el acta de entrega). */
+export function equipmentTable(list: EquipmentItem[]): string {
+  const withLocation = list.some((e) => e.location);
+  return `<table class="grid eq"><tr><th>#</th><th>Equipo</th><th>Marca / modelo</th><th>No. de serie</th><th>Cant.</th>${withLocation ? "<th>Ubicación</th>" : ""}</tr>${list
+    .map(
+      (e, i) =>
+        `<tr><td class="n">${i + 1}</td><td>${esc(e.name)}</td><td>${esc([e.brand, e.model].filter(Boolean).join(" ") || "—")}</td><td class="sn">${esc(e.serial || "—")}</td><td class="n">${e.quantity ?? 1}</td>${
+          withLocation ? `<td>${esc(e.location || "—")}</td>` : ""
+        }</tr>`
+    )
+    .join("")}</table>`;
+}
 
 /**
  * Informe técnico Plusservice. Une el formato de los reportes Word de Plusservice (portada con logo
@@ -21,8 +35,8 @@ function dataUri(file: string, mime: string): string {
   }
 }
 const ASSETS = path.join(__dirname, "../../assets");
-const PLUS_LOGO = dataUri(path.resolve(__dirname, "../../../../PLUSS.jpg"), "image/jpeg") || dataUri(path.join(ASSETS, "logo.jpg"), "image/jpeg");
-const COVER_BAND = dataUri(path.join(ASSETS, "portada.jpg"), "image/jpeg");
+export const PLUS_LOGO = dataUri(path.resolve(__dirname, "../../../../PLUSS.jpg"), "image/jpeg") || dataUri(path.join(ASSETS, "logo.jpg"), "image/jpeg");
+export const COVER_BAND = dataUri(path.join(ASSETS, "portada.jpg"), "image/jpeg");
 
 export type InformeKind = "INFORME" | "AVANCE" | "FINAL" | "DIARIO";
 
@@ -42,6 +56,9 @@ export interface InformeDay {
   schedule: string | null;
   progress: string | null;
   works: string[];
+  /** Fases (tareas) del proyecto que el técnico marcó como completadas ese día. */
+  tasksDone: string[];
+  equipment: EquipmentItem[];
   observations: string[];
   photos: PdfPhoto[];
 }
@@ -59,6 +76,8 @@ export interface InformeData {
   technical: [string, string][];
   /** Esquema de la solución: niveles de arriba hacia abajo, cada uno con uno o varios bloques. */
   architecture: { title: string; detail: string }[][];
+  /** Equipos instalados con marca/modelo y número de serie. */
+  equipment: EquipmentItem[];
   /** Fecha de finalización si el informe ya está cerrado: se marca "FINALIZADO" en portada. */
   finishedOn: string | null;
   progressPercent: number | null;
@@ -82,7 +101,7 @@ const LIME = "#95c11f";
 const GREEN = "#588226";
 const INK = "#1f1f1f";
 
-const KIND_LABEL: Record<InformeKind, string> = {
+export const KIND_LABEL: Record<InformeKind, string> = {
   INFORME: "Informe técnico",
   AVANCE: "Informe técnico de avance",
   FINAL: "Informe técnico final",
@@ -100,7 +119,7 @@ export const CATEGORY_LABEL: Record<string, string> = {
   OTRO: "Registro",
 };
 
-const PHASE_STATUS: Record<string, string> = { PENDING: "Pendiente", IN_PROGRESS: "En progreso", COMPLETED: "Completada", BLOCKED: "Bloqueada" };
+export const PHASE_STATUS: Record<string, string> = { PENDING: "Pendiente", IN_PROGRESS: "En progreso", COMPLETED: "Completada", BLOCKED: "Bloqueada" };
 
 const STYLES = `
   @page { size: A4; margin: 0 0 22mm 0; }
@@ -168,6 +187,10 @@ const STYLES = `
   table.grid td { border-bottom: 1px solid #e3e3e3; padding: 2mm 2.5mm; vertical-align: top; }
   table.grid td.n { width: 9mm; text-align: center; color: #666; }
   table.grid td.pct { width: 52mm; }
+  table.grid td.sn { font-family: Consolas, "Courier New", monospace; font-size: 9.6pt; letter-spacing: 0.2pt; }
+  table.grid.eq { margin-bottom: 2mm; }
+  table.grid tr.done td.ph { text-decoration: line-through; color: #6b7a55; }
+  .ok { color: ${GREEN}; font-weight: 700; }
 
   /* Fotos */
   table.photos { width: 100%; border-collapse: collapse; table-layout: fixed; margin: 0 0 5mm; }
@@ -306,11 +329,22 @@ export function informeTemplate(d: InformeData): string {
     sections.push(`<div class="avoid">${h2("Esquema de la solución implementada")}<div class="arch">${rows}</div></div>`);
   }
 
+  if (d.equipment.length) {
+    sections.push(`<div class="avoid">${h2("Equipos instalados")}${equipmentTable(d.equipment)}</div>`);
+  }
+
   if (d.phases.length) {
+    const doneWeight = d.phases.filter((p) => p.status === "COMPLETED").reduce((s, p) => s + p.percent, 0);
+    const totalWeight = d.phases.reduce((s, p) => s + p.percent, 0);
     sections.push(
-      `<div class="avoid">${h2("Avance por fase")}<table class="grid"><tr><th>Fase</th><th>Estado</th><th>Avance</th></tr>${d.phases
-        .map((p) => `<tr><td>${esc(p.name)}</td><td>${esc(PHASE_STATUS[p.status] ?? p.status)}</td><td class="pct"><b>${Math.round(p.percent)} %</b>${bar(p.percent)}</td></tr>`)
-        .join("")}</table></div>`
+      `<div class="avoid">${h2("Avance por fase")}<table class="grid"><tr><th></th><th>Fase / tarea</th><th>Peso</th><th>Estado</th></tr>${d.phases
+        .map((p) => {
+          const done = p.status === "COMPLETED";
+          return `<tr class="${done ? "done" : ""}"><td class="n">${done ? `<span class="ok">✔</span>` : "☐"}</td><td class="ph">${esc(p.name)}</td><td>${Math.round(p.percent)} %</td><td>${
+            done ? `<span class="ok">${esc(PHASE_STATUS[p.status])}</span>` : esc(PHASE_STATUS[p.status] ?? p.status)
+          }</td></tr>`;
+        })
+        .join("")}<tr><td></td><td><b>Tareas completadas</b></td><td colspan="2"><b>${Math.round(doneWeight)} %</b> de ${Math.round(totalWeight)} %${bar(totalWeight ? (doneWeight / totalWeight) * 100 : 0)}</td></tr></table></div>`
     );
   }
 
@@ -343,9 +377,11 @@ export function informeTemplate(d: InformeData): string {
           day.progress ? `<br/>${esc(day.progress)}` : ""
         }</div></div>`;
         const works = day.works.length ? `<div class="label">Actividades</div><ul>${day.works.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : "";
+        const tasks = day.tasksDone.length ? `<div class="label">Tareas completadas</div><ul>${day.tasksDone.map((w) => `<li><span class="ok">✔</span> ${esc(w)}</li>`).join("")}</ul>` : "";
+        const eq = day.equipment.length ? `<div class="label">Equipos instalados</div>${equipmentTable(day.equipment)}` : "";
         const obs = day.observations.length ? `<div class="label">Observaciones</div><ul>${day.observations.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : "";
         const photos = day.photos.length ? photoTable("", inPairs(day.photos)) : "";
-        return `<div class="day"><div class="avoid">${head}${works}${obs}</div>${photos}</div>`;
+        return `<div class="day"><div class="avoid">${head}${works}${tasks}</div>${eq ? `<div class="avoid">${eq}</div>` : ""}${obs ? `<div class="avoid">${obs}</div>` : ""}${photos}</div>`;
       })
       .join("");
     sections.push(`${h2(d.kind === "DIARIO" ? "Detalle del día" : "Bitácora de trabajo por día")}${daysHtml}`);

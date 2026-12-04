@@ -2,6 +2,7 @@ import sharp from "sharp";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { prisma } from "../../lib/prisma";
+import { syncProgressFromPhases } from "../phases/phases.service";
 import { HttpError } from "../../utils/httpError";
 import { isCurrentlyAssigned } from "../projects/access";
 import { projectDir, safeFileName, toRelative } from "../../lib/storage";
@@ -134,6 +135,15 @@ export async function saveDraft(projectId: string, technicianId: string, input: 
     needsSupport: input.needsSupport,
     nextDayObjective: input.nextDayObjective,
     additionalComments: input.additionalComments,
+    ...(input.equipment !== undefined ? { equipment: input.equipment } : {}),
+    ...(input.completedPhaseIds !== undefined
+      ? {
+          // Solo fases de este proyecto (no se confía en los ids que manda el navegador).
+          completedPhaseIds: (
+            await prisma.projectPhase.findMany({ where: { projectId, id: { in: input.completedPhaseIds } }, select: { id: true } })
+          ).map((ph) => ph.id),
+        }
+      : {}),
   };
 
   return prisma.dailyReport.upsert({
@@ -191,6 +201,7 @@ export async function submitReport(
   const isResubmission = !!existingReport.submittedAt;
   // Corregir un reporte viejo no debe pisar el avance del proyecto que ya fijaron reportes posteriores.
   const newerExists = await hasNewerDeliveredReport(projectId, existingReport.reportDate);
+  const completedNow: string[] = [];
 
   const report = await prisma.$transaction(async (tx) => {
     const updated = await tx.dailyReport.update({
@@ -205,6 +216,17 @@ export async function submitReport(
     });
     if (isResponsible && !newerExists) {
       await tx.project.update({ where: { id: projectId }, data: { accumulatedProgressPercent: input.accumulatedProgressPercent } });
+    }
+
+    // Tareas (fases) que el técnico tachó como completadas en este reporte.
+    const phaseIds = Array.isArray(updated.completedPhaseIds) ? (updated.completedPhaseIds as string[]) : [];
+    if (phaseIds.length) {
+      const toComplete = await tx.projectPhase.findMany({ where: { projectId, id: { in: phaseIds }, status: { not: "COMPLETED" } }, select: { id: true, name: true } });
+      if (toComplete.length) {
+        await tx.projectPhase.updateMany({ where: { id: { in: toComplete.map((ph) => ph.id) } }, data: { status: "COMPLETED", actualDate: new Date() } });
+        completedNow.push(...toComplete.map((ph) => ph.name));
+        if (!newerExists) await syncProgressFromPhases(projectId, "raise", tx);
+      }
     }
 
     let obstacle = null;
@@ -253,6 +275,10 @@ export async function submitReport(
     projectId,
     progress: Number(input.accumulatedProgressPercent),
   });
+
+  for (const phaseName of completedNow) {
+    await dispatchEvent({ key: "PHASE_COMPLETED", projectName: project.name, projectId, phaseName });
+  }
 
   if (report.obstacle) {
     await dispatchEvent({

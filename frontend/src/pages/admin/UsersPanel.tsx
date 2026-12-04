@@ -3,9 +3,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { UsersApi, isPendingEmail } from "../../api/resources";
 import { apiErrorMessage } from "../../api/client";
 import type { User } from "../../api/types";
+import { useAuth } from "../../auth/AuthContext";
 
 export function UsersPanel() {
   const qc = useQueryClient();
+  const { user: me } = useAuth();
   const { data: users } = useQuery({ queryKey: ["users"], queryFn: () => UsersApi.list() });
   const [form, setForm] = useState({ name: "", email: "", phone: "", dpi: "", role: "TECHNICIAN" });
   const [error, setError] = useState<string | null>(null);
@@ -35,6 +37,20 @@ export function UsersPanel() {
     setError(null);
     try {
       await UsersApi.update(id, { active: !active });
+      qc.invalidateQueries({ queryKey: ["users"] });
+    } catch (err) {
+      setError(apiErrorMessage(err));
+    }
+  }
+
+  async function toggleSuper(u: User) {
+    const msg = u.isSuperAdmin
+      ? `¿Quitar a ${u.name} el permiso de super administrador?`
+      : `¿Hacer super administrador a ${u.name}? Podrá eliminar definitivamente proyectos e informes.`;
+    if (!confirm(msg)) return;
+    setError(null);
+    try {
+      await UsersApi.update(u.id, { isSuperAdmin: !u.isSuperAdmin });
       qc.invalidateQueries({ queryKey: ["users"] });
     } catch (err) {
       setError(apiErrorMessage(err));
@@ -154,9 +170,21 @@ export function UsersPanel() {
                       )}
                     </td>
                     <td>{u.phone ?? <span className="text-slate-400">Pendiente</span>}</td>
-                    <td>{roleLabel(u.role)}</td>
+                    <td>
+                      {roleLabel(u.role)}
+                      {u.isSuperAdmin && (
+                        <span className="ml-1 rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-700" title="Puede eliminar proyectos e informes">
+                          Super admin
+                        </span>
+                      )}
+                    </td>
                     <td>{u.active ? "Activo" : "Inactivo"}</td>
                     <td className="space-x-2 text-right whitespace-nowrap">
+                      {me?.isSuperAdmin && u.role === "ADMIN" && (
+                        <button className="text-xs text-red-600 hover:underline" onClick={() => toggleSuper(u)}>
+                          {u.isSuperAdmin ? "Quitar super admin" : "Hacer super admin"}
+                        </button>
+                      )}
                       <button className="text-xs text-slate-600 hover:underline" onClick={() => startEdit(u)}>
                         Editar contacto
                       </button>

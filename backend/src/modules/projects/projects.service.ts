@@ -1,5 +1,8 @@
+import fs from "node:fs/promises";
+import path from "node:path";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../../lib/prisma";
+import { env } from "../../config/env";
 import { HttpError } from "../../utils/httpError";
 import { AccessTokenPayload } from "../../utils/jwt";
 import { assertProjectAccess, accessibleProjectIdsForUser } from "./access";
@@ -270,6 +273,31 @@ export async function archiveProject(id: string) {
   if (!project) throw HttpError.notFound("Proyecto no encontrado.");
   if (project.deletedAt) throw HttpError.badRequest("El proyecto ya está archivado.");
   return prisma.project.update({ where: { id }, data: { deletedAt: new Date() }, include: PROJECT_INCLUDE });
+}
+
+/** Compara nombres sin importar mayúsculas, tildes ni espacios repetidos. */
+export function sameName(a: string, b: string): boolean {
+  const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+  return norm(a) === norm(b);
+}
+
+/**
+ * Eliminación DEFINITIVA (solo super administrador): borra el proyecto con todo lo que cuelga
+ * de él (fases, reportes diarios, informes, actas, documentos, fotos) y su carpeta de archivos.
+ * Exige escribir el nombre exacto del proyecto. Los puntos de los técnicos se conservan.
+ */
+export async function deleteProject(id: string, confirmName: string) {
+  const project = await prisma.project.findUnique({ where: { id }, select: { id: true, code: true, name: true, status: true } });
+  if (!project) throw HttpError.notFound("Proyecto no encontrado.");
+  if (!sameName(confirmName, project.name)) throw HttpError.badRequest("El nombre escrito no coincide con el del proyecto.");
+  await prisma.$transaction([
+    prisma.technicianScoreEvent.updateMany({ where: { projectId: id }, data: { projectId: null, dailyReportId: null } }),
+    prisma.technicianScoreEvent.updateMany({ where: { dailyReport: { projectId: id } }, data: { dailyReportId: null } }),
+    prisma.project.delete({ where: { id } }),
+  ]);
+  const dir = path.join(env.storageRoot, "projects", id);
+  await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  return project;
 }
 
 export async function unarchiveProject(id: string) {

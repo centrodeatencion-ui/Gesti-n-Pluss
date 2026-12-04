@@ -50,6 +50,15 @@ nginx distingue por el nombre de dominio.
    `CF_ACCESS_AUD` y reiniciar el backend.
 6. **Equipo anterior (Lenovo M79)**: si sigue corriendo la copia vieja (gestionpluss), apagarla o
    redirigirla, para no tener dos bases de datos que se separan.
+7. **Firma del acta de entrega por el cliente (02/12/2026)**: el cliente abre
+   `https://reportes.plusservicegt.com/firma/<enlace>` sin cuenta, así que esa ruta debe saltarse Cloudflare
+   Access. En Zero Trust → Access → Applications → *Add an application* → *Self-hosted*:
+   - Nombre: `Reportes - firma de actas`; dominio `reportes.plusservicegt.com`, **ruta `firma`**.
+   - Política: acción **Bypass**, incluir **Everyone**.
+   Cloudflare aplica la aplicación con la ruta más específica, así que el resto del sitio sigue protegido.
+   La seguridad de `/firma` la da el enlace (aleatorio, de un solo firmante, vence a los 30 días y se
+   invalida al reenviar o cancelar). Sin este paso, el cliente ve la pantalla de inicio de sesión de Cloudflare.
+   La misma regla cubre la firma del Anexo I (`/firma/anexo/<enlace>`, 03/12/2026): no hace falta otra.
 
 ## Odoo
 

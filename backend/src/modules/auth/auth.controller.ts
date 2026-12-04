@@ -12,7 +12,7 @@ export const me = asyncHandler(async (req: Request, res: Response) => {
   if (!req.user) throw HttpError.unauthorized();
   const user = await prisma.user.findUnique({
     where: { id: req.user.sub },
-    select: { id: true, email: true, name: true, role: true, phone: true, lastLoginAt: true },
+    select: { id: true, email: true, name: true, role: true, isSuperAdmin: true, phone: true, lastLoginAt: true },
   });
   if (!user) throw HttpError.unauthorized();
 

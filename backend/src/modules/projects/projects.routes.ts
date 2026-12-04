@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { requireAuth, requireRole, requireAdminOrManager } from "../../middleware/auth";
+import { requireAuth, requireRole, requireAdminOrManager, requireSuperAdmin } from "../../middleware/auth";
 import * as controller from "./projects.controller";
 import phasesRoutes from "../phases/phases.routes";
 import dailyReportsRoutes from "../dailyReports/dailyReports.routes";
@@ -7,6 +7,8 @@ import obstaclesRoutes from "../obstacles/obstacles.routes";
 import documentsRoutes from "../documents/documents.routes";
 import pdfRoutes from "../pdf/pdf.routes";
 import workReportsRoutes from "../workReports/workReports.routes";
+import deliveryActsRoutes from "../deliveryActs/deliveryActs.routes";
+import annexRoutes from "../deliveryActs/annex.routes";
 
 const router = Router();
 
@@ -22,6 +24,7 @@ router.patch("/:id", requireRole("ADMIN"), controller.update);
 router.put("/:id/financial", requireRole("ADMIN"), controller.updateFinancial);
 router.post("/:id/archive", requireRole("ADMIN"), controller.archive);
 router.post("/:id/unarchive", requireRole("ADMIN"), controller.unarchive);
+router.delete("/:id", requireSuperAdmin, controller.remove);
 
 router.post("/:id/status", requireAdminOrManager, controller.changeStatus);
 router.post("/:id/pause", requireAdminOrManager, controller.pause);
@@ -36,5 +39,8 @@ router.use("/:id/obstacles", obstaclesRoutes);
 router.use("/:id/documents", documentsRoutes);
 router.use("/:id/pdf", pdfRoutes);
 router.use("/:id/work-reports", workReportsRoutes);
+router.use("/:id/delivery-acts", deliveryActsRoutes);
+router.use("/:id/annex", annexRoutes);
+router.get("/:id/process", controller.processStatus);
 
 export default router;

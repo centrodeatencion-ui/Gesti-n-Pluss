@@ -43,6 +43,19 @@ export interface ArchNode {
   detail: string;
 }
 
+/**
+ * Equipo instalado: el técnico o la administración completa marca/modelo y número de serie.
+ * `model` precargado es una sugerencia editable; `serial` siempre se llena en sitio.
+ */
+export interface EquipmentItem {
+  name: string;
+  brand?: string;
+  model?: string;
+  serial?: string;
+  quantity?: number;
+  location?: string;
+}
+
 export interface ResolvedTemplate {
   title: string;
   serviceName: string;
@@ -51,6 +64,8 @@ export interface ResolvedTemplate {
   worksDone: string;
   conclusions: string;
   technical: TechField[];
+  /** Equipos que normalmente se instalan con esta plantilla (filas a completar con modelo y serie). */
+  equipment?: EquipmentItem[];
   architecture: ArchNode[][];
   photos: PhotoShot[];
   phases: { name: string; percent: number }[];
@@ -79,6 +94,36 @@ const shots = (category: PhotoShotCategory, ...labels: (string | false | undefin
   labels.filter(Boolean).map((label) => ({ category, label: label as string }));
 const only = <T,>(cond: boolean | undefined, items: T[]): T[] => (cond ? items : []);
 
+/** Fases de una instalación Starlink (con router MikroTik). Deben sumar 100 %. */
+export const STARLINK_PHASES = [
+  { name: "Visita técnica y análisis de obstrucciones (app Starlink)", percent: 5 },
+  { name: "Instalación de soporte o mástil para la antena", percent: 10 },
+  { name: "Montaje, nivelación y orientación de la antena", percent: 15 },
+  { name: "Tendido, canalización y protección del cable", percent: 15 },
+  { name: "Instalación y activación del router Starlink", percent: 10 },
+  { name: "Instalación y configuración del router MikroTik", percent: 15 },
+  { name: "Configuración de red WiFi / LAN del cliente", percent: 5 },
+  { name: "Registro de equipos (modelo y número de serie)", percent: 5 },
+  { name: "Pruebas de velocidad, latencia y conectividad", percent: 10 },
+  { name: "Entrega del servicio y acta de entrega firmada", percent: 10 },
+];
+
+/** Fases Starlink con administración de red Ubiquiti UniFi (UCG). Deben sumar 100 %. */
+export const STARLINK_PHASES_UCG = [
+  { name: "Visita técnica y análisis de obstrucciones (app Starlink)", percent: 5 },
+  { name: "Instalación de soporte o mástil para la antena", percent: 10 },
+  { name: "Montaje, nivelación y orientación de la antena", percent: 10 },
+  { name: "Tendido, canalización y protección del cable", percent: 10 },
+  { name: "Instalación y activación del router Starlink (modo bypass)", percent: 10 },
+  { name: "Instalación y configuración del router MikroTik", percent: 10 },
+  { name: "Instalación de UniFi Cloud Gateway (WAN, LAN, DHCP e IP pública)", percent: 10 },
+  { name: "Configuración de redes LAN/WLAN y VLAN", percent: 10 },
+  { name: "Reglas de firewall y políticas de navegación", percent: 5 },
+  { name: "Registro de equipos (modelo y número de serie)", percent: 5 },
+  { name: "Pruebas de velocidad, latencia y conectividad", percent: 5 },
+  { name: "Entrega del servicio y acta de entrega firmada", percent: 10 },
+];
+
 // ---------------------------------------------------------------------------
 // Catálogo
 // ---------------------------------------------------------------------------
@@ -90,13 +135,13 @@ export const WORK_REPORT_TEMPLATES: WorkReportTemplate[] = [
     label: "Instalación de servicio de internet satelital Starlink",
     category: "Conectividad",
     summary:
-      "Instalación, activación y puesta en marcha de internet satelital Starlink: montaje de antena, canalización, router y pruebas de velocidad. Con la opción UCG agrega la administración de red corporativa Ubiquiti UniFi (gateway, VLAN, firewall, IP pública y VPN) y el esquema de la solución.",
-    keywords: ["starlink", "satelital", "internet", "antena", "leo", "ubiquiti", "unifi", "ucg", "gateway", "vpn", "ip publica", "conectividad", "wan"],
+      "Instalación, activación y puesta en marcha de internet satelital Starlink: montaje de antena, canalización, router y pruebas de velocidad. Con la opción UCG agrega la administración de red corporativa Ubiquiti UniFi (gateway, VLAN, firewall e IP pública) y el esquema de la solución. Incluye la lista de equipos con modelo y número de serie (Starlink, MikroTik, UCG).",
+    keywords: ["starlink", "satelital", "internet", "antena", "leo", "ubiquiti", "unifi", "ucg", "gateway", "mikrotik", "ip publica", "conectividad", "wan"],
     options: [
       {
         key: "ucg",
         label: "Incluye UniFi Cloud Gateway (UCG) Ubiquiti",
-        description: "Agrega IP pública y VPN, gateway y controlador UniFi, políticas de navegación, su detalle técnico y el esquema de red corporativa.",
+        description: "Agrega IP pública, gateway y controlador UniFi, políticas de navegación, su detalle técnico y el esquema de red corporativa.",
         default: true,
       },
     ],
@@ -110,7 +155,7 @@ export const WORK_REPORT_TEMPLATES: WorkReportTemplate[] = [
           lines(
             "Solución implementada:",
             "- Conectividad satelital Starlink con antena estándar de alto rendimiento, en el plan de servicio indicado en el detalle técnico de la instalación.",
-            ucg && "- Administración de red corporativa con Ubiquiti UniFi Cloud Gateway (UCG): gateway, firewall, VPN y gestión centralizada."
+            ucg && "- Administración de red corporativa con Ubiquiti UniFi Cloud Gateway (UCG): gateway, firewall y gestión centralizada."
           ),
           lines(
             "Implementación del servicio de internet satelital Starlink:",
@@ -127,11 +172,9 @@ export const WORK_REPORT_TEMPLATES: WorkReportTemplate[] = [
           ),
           ucg &&
             lines(
-              "Dirección IP pública y conectividad privada VPN:",
-              "Como parte de la solución se contempla la habilitación de una dirección IP pública en el servicio, que permite disponer de un punto de acceso identificable desde internet para la integración de servicios de comunicación privada. La disponibilidad de una IPv4 pública depende del plan contratado y de su habilitación por el proveedor; una IP pública no es necesariamente una dirección IP estática."
+              "Dirección IP pública:",
+              "Como parte de la solución se contempla la habilitación de una dirección IP pública en el servicio, que permite disponer de un punto de acceso identificable desde internet para la administración remota del gateway. La disponibilidad de una IPv4 pública depende del plan contratado y de su habilitación por el proveedor; una IP pública no es necesariamente una dirección IP estática."
             ),
-          ucg &&
-            "Esta implementación facilita la configuración de túneles VPN (Virtual Private Network) para establecer conexiones seguras entre ubicaciones, redes corporativas y recursos tecnológicos. Mediante esta arquitectura es posible centralizar y controlar las comunicaciones entre sedes, servidores y dispositivos autorizados, con mecanismos de acceso restringido y políticas de seguridad que protegen la información transmitida.",
           ucg &&
             lines(
               "Gateway y controlador de red Ubiquiti UniFi:",
@@ -174,13 +217,12 @@ export const WORK_REPORT_TEMPLATES: WorkReportTemplate[] = [
           ucg && "Instalación y configuración de UniFi Cloud Gateway (WAN, LAN y DHCP)",
           ucg && "Configuración de redes LAN/WLAN y segmentación por VLAN",
           ucg && "Configuración de reglas de firewall y políticas de navegación",
-          ucg && "Configuración de IP pública y túnel VPN",
           "Pruebas de velocidad, latencia y conectividad",
           "Entrega del servicio y orientación al usuario"
         ),
         conclusions: blocks(
           ucg
-            ? "Con esta instalación, la organización dispone de una solución de conectividad satelital de alta velocidad complementada con herramientas de administración y control de la red. La implementación fortalece la disponibilidad de conectividad, mejora la gestión de los recursos tecnológicos, facilita la comunicación privada entre ubicaciones y establece una base escalable para el crecimiento de los servicios tecnológicos."
+            ? "Con esta instalación, la organización dispone de una solución de conectividad satelital de alta velocidad complementada con herramientas de administración y control de la red. La implementación fortalece la disponibilidad de conectividad, mejora la gestión de los recursos tecnológicos, centraliza el control del tráfico y establece una base escalable para el crecimiento de los servicios tecnológicos."
             : "Con esta instalación, el sitio dispone de conectividad satelital de alta velocidad, operativa al cierre de los trabajos y lista para integrar equipos de red adicionales.",
           lines(
             "Recomendaciones:",
@@ -193,33 +235,38 @@ export const WORK_REPORT_TEMPLATES: WorkReportTemplate[] = [
         technical: [
           { label: "Plan de servicio Starlink", hint: "p. ej. Starlink Residencial MAX" },
           { label: "Equipo satelital", value: "Antena Starlink estándar" },
-          { label: "Número de serie / ID del kit", hint: "Según etiqueta del equipo" },
           { label: "Ubicación y montaje de la antena", hint: "p. ej. Techo, mástil de 2 m" },
           { label: "Obstrucciones (aplicación Starlink)", hint: "p. ej. Sin obstrucciones" },
           { label: "Velocidad máxima de descarga en pruebas", hint: "p. ej. 400 Mbps" },
           { label: "Velocidad de subida en pruebas", hint: "p. ej. 30 Mbps" },
           { label: "Latencia en pruebas", hint: "p. ej. 30 ms" },
+          // Se copian solas a la hoja de entrega y al Anexo I (con su prefijo, p. ej. /30).
+          { label: "Dirección IP pública", hint: "Con su prefijo, p. ej. 190.56.10.22/30 (o «No aplica»)" },
+          { label: "Puerta de enlace", hint: "p. ej. 190.56.10.21" },
           ...only(ucg, [
-            { label: "Dirección IP pública", value: "Por registrar" },
             { label: "Equipo de administración", value: "Ubiquiti UniFi Cloud Gateway (UCG)" },
             { label: "Administración centralizada", value: "UniFi Network" },
             { label: "Redes / VLAN configuradas", hint: "p. ej. Corporativa, Invitados, CCTV" },
-            { label: "Conectividad VPN", hint: "Configurada / Pendiente" },
             { label: "Políticas de navegación", hint: "Configuradas / Pendientes" },
           ]),
           { label: "Pruebas de conectividad", value: "Realizadas" },
           { label: "Estado del servicio", hint: "Operativo / Pendiente" },
         ],
+        equipment: [
+          { name: "Kit de antena Starlink", brand: "Starlink", model: "Estándar", quantity: 1, location: "Techo / mástil" },
+          { name: "Router Starlink", brand: "Starlink", model: "Gen 3", quantity: 1 },
+          { name: "Router MikroTik", brand: "MikroTik", model: "", quantity: 1 },
+          ...only(ucg, [{ name: "UniFi Cloud Gateway", brand: "Ubiquiti", model: "UCG-Ultra", quantity: 1 }]),
+        ],
         architecture: ucg
           ? [
               [{ title: "Antena satelital Starlink", detail: "Conectividad WAN · plan según contrato" }],
               [{ title: "Router Starlink", detail: "Alimentación del kit · modo bypass" }],
-              [{ title: "Ubiquiti UniFi Cloud Gateway", detail: "Gateway · Firewall · VPN · Gestión de red" }],
+              [{ title: "Ubiquiti UniFi Cloud Gateway", detail: "Gateway · Firewall · Gestión de red" }],
               [
                 { title: "Red corporativa", detail: "LAN · VLAN · Switches" },
                 { title: "Red inalámbrica", detail: "WiFi · Access points" },
                 { title: "Videovigilancia", detail: "CCTV · NVR · Cámaras IP" },
-                { title: "Comunicación privada", detail: "VPN · Acceso remoto" },
               ],
             ]
           : [
@@ -239,22 +286,11 @@ export const WORK_REPORT_TEMPLATES: WorkReportTemplate[] = [
             ucg && "Panel UniFi Network (dispositivos y redes)",
             "Análisis de obstrucciones en la aplicación Starlink"
           ),
-          ...shots("DESPUES", "Prueba de velocidad", "Vista general de la instalación terminada", "Etiqueta con número de serie del kit"),
+          ...shots("DESPUES", "Prueba de velocidad", "Vista general de la instalación terminada", "Etiqueta con número de serie del kit", "Etiqueta con serie del MikroTik", ucg && "Etiqueta con serie del UniFi Cloud Gateway"),
         ],
-        phases: ucg
-          ? [
-              { name: "Visita técnica y análisis de sitio", percent: 10 },
-              { name: "Montaje de antena y canalización", percent: 35 },
-              { name: "Activación del servicio Starlink", percent: 15 },
-              { name: "Configuración de red UniFi (UCG, VLAN, VPN)", percent: 25 },
-              { name: "Pruebas y entrega", percent: 15 },
-            ]
-          : [
-              { name: "Visita técnica y análisis de sitio", percent: 10 },
-              { name: "Montaje de antena y canalización", percent: 45 },
-              { name: "Activación y configuración del servicio", percent: 25 },
-              { name: "Pruebas y entrega", percent: 20 },
-            ],
+        // Una fase por tarea real de la instalación (suman 100 %): el técnico las marca en su reporte
+        // del día y el avance del proyecto sube solo.
+        phases: ucg ? STARLINK_PHASES_UCG : STARLINK_PHASES,
       };
     },
   },
@@ -1217,9 +1253,85 @@ export function templateOptions(t: WorkReportTemplate, saved?: TemplateOptions |
   return out;
 }
 
+/**
+ * Equipos típicos por plantilla (las que no los definen dentro de su build). Son filas sugeridas:
+ * se completan modelo y número de serie en sitio, y se pueden agregar o quitar filas.
+ */
+const DEFAULT_EQUIPMENT: Record<string, (o: TemplateOptions) => EquipmentItem[]> = {
+  cableado: () => [
+    { name: "Gabinete / rack", model: "", quantity: 1 },
+    { name: "Patch panel", model: "", quantity: 1 },
+    { name: "Switch", model: "", quantity: 1 },
+  ],
+  "puntos-red": () => [{ name: "Switch", model: "", quantity: 1 }],
+  fibra: () => [
+    { name: "ODF / bandeja de fibra", model: "", quantity: 1 },
+    { name: "Transceptor SFP / convertidor de medios", model: "", quantity: 2 },
+  ],
+  gabinete: () => [
+    { name: "Gabinete / rack", model: "", quantity: 1 },
+    { name: "Switch", model: "", quantity: 1 },
+    { name: "UPS", model: "", quantity: 1 },
+    { name: "Regleta / PDU", model: "", quantity: 1 },
+  ],
+  wifi: () => [
+    { name: "Access point", model: "", quantity: 1 },
+    { name: "Switch PoE", model: "", quantity: 1 },
+    { name: "Controlador / gateway", model: "", quantity: 1 },
+  ],
+  "red-config": () => [
+    { name: "Router / firewall", model: "", quantity: 1 },
+    { name: "Switch administrable", model: "", quantity: 1 },
+  ],
+  cctv: (o) =>
+    o.analog
+      ? [
+          { name: "DVR", model: "", quantity: 1 },
+          { name: "Cámara analógica HD", model: "", quantity: 1 },
+          { name: "Disco duro de grabación", model: "", quantity: 1 },
+          { name: "Fuente de alimentación", model: "", quantity: 1 },
+        ]
+      : [
+          { name: "NVR", model: "", quantity: 1 },
+          { name: "Cámara IP", model: "", quantity: 1 },
+          { name: "Disco duro de grabación", model: "", quantity: 1 },
+          { name: "Switch PoE", model: "", quantity: 1 },
+        ],
+  "cctv-mant": () => [{ name: "NVR / DVR revisado", model: "", quantity: 1 }],
+  "acceso-peatonal": () => [
+    { name: "Controlador de acceso", model: "", quantity: 1 },
+    { name: "Lector / terminal biométrico", model: "", quantity: 1 },
+    { name: "Cerradura electromagnética", model: "", quantity: 1 },
+    { name: "Fuente con respaldo", model: "", quantity: 1 },
+  ],
+  "acceso-vehicular": () => [
+    { name: "Barrera vehicular", model: "", quantity: 1 },
+    { name: "Lector / control de acceso", model: "", quantity: 1 },
+    { name: "Fotocelda / sensor de seguridad", model: "", quantity: 1 },
+  ],
+  audio: () => [
+    { name: "Amplificador", model: "", quantity: 1 },
+    { name: "Bocina", model: "", quantity: 1 },
+  ],
+  alarmas: (o) => [
+    { name: "Panel de alarma", model: "", quantity: 1 },
+    { name: "Teclado", model: "", quantity: 1 },
+    { name: "Sensor de movimiento", model: "", quantity: 1 },
+    { name: "Sirena", model: "", quantity: 1 },
+    ...only(o.incendio, [{ name: "Detector de humo", model: "", quantity: 1 }]),
+  ],
+  electrico: () => [
+    { name: "Tablero / centro de carga", model: "", quantity: 1 },
+    { name: "UPS", model: "", quantity: 1 },
+  ],
+};
+
 export function resolveTemplate(key: string | null | undefined, saved?: TemplateOptions | null): ResolvedTemplate | null {
   const t = findTemplate(key);
-  return t ? t.build(templateOptions(t, saved)) : null;
+  if (!t) return null;
+  const opts = templateOptions(t, saved);
+  const r = t.build(opts);
+  return { ...r, equipment: r.equipment ?? DEFAULT_EQUIPMENT[t.key]?.(opts) ?? [] };
 }
 
 /** Nombre de la plantilla con sus opciones activas, p. ej. "Starlink · con UCG". */

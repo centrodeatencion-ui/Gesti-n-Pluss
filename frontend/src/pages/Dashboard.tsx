@@ -14,6 +14,100 @@ import {
   VehicleStatusChart,
 } from "../components/charts/DashboardCharts";
 import { ProjectsMap } from "../components/ProjectsMap";
+import { ProcessDots } from "../components/StarlinkProcess";
+import type { StarlinkBoard } from "../api/types";
+
+/** Proceso Starlink: cuántos proyectos hay en cada paso y el avance de cada uno. */
+function StarlinkPanel({ board }: { board: StarlinkBoard }) {
+  const [filter, setFilter] = useState<string | null>(null);
+  const stages: [keyof StarlinkBoard["byStep"], string][] = [
+    ["install", "1 · Instalación"],
+    ["report", "2 · Informe técnico"],
+    ["annex", "3 · Anexo I"],
+    ["act", "4 · Hoja de entrega"],
+    ["completed", "✔ Completos"],
+  ];
+  const rows = board.projects.filter((p) => !filter || (filter === "completed" ? p.completed : p.currentStep === filter));
+  return (
+    <div className="space-y-3 rounded-xl border border-sky-200 bg-white p-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div>
+          <h2 className="text-base font-semibold text-slate-800">🛰️ Proceso Starlink</h2>
+          <p className="text-xs text-slate-500">Instalación → informe técnico → Anexo I firmado → hoja de entrega firmada.</p>
+        </div>
+        <div className="text-right">
+          <div className="text-2xl font-bold text-sky-700">{board.averageProcess} %</div>
+          <div className="text-[11px] text-slate-400">avance promedio · {board.total} proyecto(s)</div>
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+        {stages.map(([k, label]) => (
+          <button
+            key={k}
+            onClick={() => setFilter(filter === k ? null : k)}
+            className={`rounded-lg border p-2 text-left transition ${filter === k ? "border-sky-500 bg-sky-50 ring-1 ring-sky-300" : "hover:bg-slate-50"} ${k === "completed" ? "border-green-200" : ""}`}
+          >
+            <div className={`text-xl font-bold ${k === "completed" ? "text-green-700" : "text-slate-800"}`}>{board.byStep[k]}</div>
+            <div className="text-xs text-slate-500">{label}</div>
+          </button>
+        ))}
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="text-left text-xs uppercase text-slate-400">
+            <tr>
+              <th className="py-1">Proyecto</th>
+              <th>Pasos</th>
+              <th>Paso actual</th>
+              <th>Instalación</th>
+              <th className="w-40">Proceso</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((p) => {
+              const cur = p.steps.find((s) => s.state === "current");
+              return (
+                <tr key={p.projectId} className="border-t align-middle">
+                  <td className="py-2 pr-2">
+                    <Link to={`/proyectos/${p.projectId}`} className="font-medium text-brand-700 hover:underline">
+                      {p.name}
+                    </Link>
+                    <div className="text-xs text-slate-400">
+                      {p.code} · {p.clientName}
+                    </div>
+                  </td>
+                  <td className="pr-2">
+                    <ProcessDots steps={p.steps} />
+                  </td>
+                  <td className="pr-2 text-xs">
+                    {p.completed ? <span className="font-semibold text-green-700">Completo</span> : <b className="text-slate-700">{p.currentLabel}</b>}
+                    {cur && <div className="text-slate-500">{cur.detail}</div>}
+                  </td>
+                  <td className="pr-2 text-xs text-slate-600">{p.progress} %</td>
+                  <td>
+                    <div className="flex items-center gap-2">
+                      <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-200">
+                        <div className={`h-full rounded-full ${p.completed ? "bg-green-600" : "bg-sky-500"}`} style={{ width: `${p.processPercent}%` }} />
+                      </div>
+                      <span className="w-10 text-right text-xs font-semibold text-slate-700">{p.processPercent} %</span>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+            {rows.length === 0 && (
+              <tr>
+                <td colSpan={5} className="py-3 text-center text-xs text-slate-400">
+                  Ningún proyecto en este paso.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
 
 export function Dashboard() {
   const [filters, setFilters] = useState<Record<string, string>>({});
@@ -33,6 +127,7 @@ export function Dashboard() {
     queryFn: () => DashboardApi.board(filters),
   });
   const { data: missing } = useQuery({ queryKey: ["missing-reports"], queryFn: DashboardApi.missingReports });
+  const { data: starlink } = useQuery({ queryKey: ["dashboard-starlink"], queryFn: DashboardApi.starlink });
 
   function setFilter(key: string, value: string) {
     setFilters((f) => ({ ...f, [key]: value || undefined } as any));
@@ -55,6 +150,8 @@ export function Dashboard() {
           <StatCard label="Apoyo abierto" value={summary.openSupportRequests} accent="red" />
         </div>
       )}
+
+      {starlink && starlink.total > 0 && <StarlinkPanel board={starlink} />}
 
       {missing && missing.length > 0 && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">

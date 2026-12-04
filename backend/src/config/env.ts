@@ -73,6 +73,8 @@ export const env = {
     email: process.env.COMPANY_EMAIL ?? "proyectos@plusservicegt.com",
     address: process.env.COMPANY_ADDRESS ?? "28 Calle \"B\" 13-31 Zona 13, Guatemala",
     slogan: process.env.COMPANY_SLOGAN ?? "Somos el aliado de tu negocio",
+    // Representante legal que firma el Anexo I del acta de entrega.
+    legalRep: process.env.COMPANY_LEGAL_REP ?? "Edgar Roberto Juarez",
   },
 
   // URL pública de Odoo, solo para armar enlaces "abrir en Odoo" en la interfaz.

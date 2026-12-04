@@ -8,6 +8,7 @@ import { logger } from "../../lib/logger";
 import { HttpError } from "../../utils/httpError";
 import { absolutePath, projectDir, safeFileName, toRelative } from "../../lib/storage";
 import { enhanceTexts, ImproveKind } from "../gemini/gemini.service";
+import { equipmentListSchema, mergeEquipment, readEquipment } from "../../lib/equipment";
 
 // ---------------------------------------------------------------------------
 // Validación (lista blanca: lo que no está aquí no se guarda)
@@ -24,6 +25,8 @@ const baseFields = {
   title: text(200).min(3, "El título es obligatorio."),
   site: optionalText(200),
   serviceName: optionalText(200),
+  // ID de servicio: lo escribe el administrador; pasa al Anexo I y a la hoja de entrega.
+  serviceId: optionalText(120),
   leaderName: optionalText(120),
   leaderArea: optionalText(120),
   contractor: text(120).optional(),
@@ -51,6 +54,8 @@ const baseFields = {
     .array(z.array(z.object({ title: text(80).min(1), detail: text(160).optional().default("") }).strict()).min(1).max(6))
     .max(6)
     .optional(),
+  // Equipos instalados con modelo y número de serie (tabla "Equipos instalados" del PDF).
+  equipment: equipmentListSchema.optional(),
 };
 
 export const improveTextSchema = z
@@ -146,6 +151,12 @@ export async function staffOptions(projectId: string) {
   return [...seen.values()];
 }
 
+/** Equipos (modelo y serie) que los técnicos registraron en sus reportes diarios del proyecto, sin repetir. */
+export async function dailyEquipment(projectId: string) {
+  const rows = await prisma.dailyReport.findMany({ where: { projectId }, select: { equipment: true }, orderBy: { reportDate: "asc" } });
+  return mergeEquipment(...rows.map((r) => readEquipment(r.equipment)));
+}
+
 export async function createWorkReport(projectId: string, input: CreateInput, userId: string) {
   await assertProject(projectId);
   if (input.endDate && input.endDate < input.startDate) throw HttpError.badRequest("La fecha final no puede ser anterior a la inicial.");
@@ -173,6 +184,22 @@ export async function updateWorkReport(projectId: string, reportId: string, inpu
 export async function archiveWorkReport(projectId: string, reportId: string) {
   await getOwned(projectId, reportId);
   await prisma.workReport.update({ where: { id: reportId }, data: { deletedAt: new Date() } });
+}
+
+/**
+ * Eliminación DEFINITIVA de un informe (solo super administrador): exige escribir su título
+ * exacto; borra sus fotos del disco. Los reportes diarios de los técnicos no se tocan.
+ */
+export async function deleteWorkReport(projectId: string, reportId: string, confirmName: string) {
+  const report = await prisma.workReport.findUnique({ where: { id: reportId }, include: { photos: { select: { filePath: true } } } });
+  if (!report || report.projectId !== projectId) throw HttpError.notFound("Informe no encontrado.");
+  const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+  if (norm(confirmName) !== norm(report.title)) throw HttpError.badRequest("El nombre escrito no coincide con el del informe.");
+  await prisma.workReport.delete({ where: { id: reportId } });
+  for (const ph of report.photos) {
+    await fs.unlink(absolutePath(ph.filePath)).catch((err) => logger.warn("No se pudo borrar el archivo de la foto", { error: err?.message, reportId }));
+  }
+  return { id: report.id, number: report.number, title: report.title };
 }
 
 // ---------------------------------------------------------------------------
@@ -323,6 +350,11 @@ export async function listDailyInformes(projectId: string, user: { sub: string; 
  */
 export async function finalizeWorkReport(projectId: string, reportId: string, opts: { concludeProject?: boolean; userId?: string } = {}) {
   const report = await getOwned(projectId, reportId);
+  // El informe debe llevar el número de presupuesto (elegido de Odoo o escrito) para cerrarse.
+  const fin = await prisma.projectFinancial.findUnique({ where: { projectId }, select: { quotationNumber: true } });
+  if (!fin?.quotationNumber?.trim()) {
+    throw HttpError.badRequest("Falta el número de presupuesto del informe. Selecciónelo de Odoo (o escríbalo) en el informe antes de finalizarlo.");
+  }
   const closedAt = report.closedAt ?? new Date();
   if (!opts.concludeProject) {
     return prisma.workReport.update({ where: { id: reportId }, data: { status: "FINAL", closedAt }, include: INCLUDE });

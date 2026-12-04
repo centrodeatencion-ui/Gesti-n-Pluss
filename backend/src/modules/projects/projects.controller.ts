@@ -1,8 +1,10 @@
 import { Request, Response } from "express";
+import { z } from "zod";
 import { asyncHandler, HttpError } from "../../utils/httpError";
 import * as service from "./projects.service";
 import * as assignmentsService from "./assignments.service";
 import { recordAudit } from "../audit/audit.service";
+import { projectProcess } from "../deliveryActs/process.service";
 import {
   createProjectSchema,
   updateProjectSchema,
@@ -22,6 +24,12 @@ export const list = asyncHandler(async (req: Request, res: Response) => {
 export const get = asyncHandler(async (req: Request, res: Response) => {
   const project = await service.getProjectDetail(req.user!, req.params.id);
   res.json({ project });
+});
+
+/** Paso y avance del proceso Starlink del proyecto (null si no es Starlink). */
+export const processStatus = asyncHandler(async (req: Request, res: Response) => {
+  await service.getProjectDetail(req.user!, req.params.id); // valida acceso al proyecto
+  res.json({ process: await projectProcess(req.params.id) });
 });
 
 export const create = asyncHandler(async (req: Request, res: Response) => {
@@ -69,6 +77,20 @@ export const archive = asyncHandler(async (req: Request, res: Response) => {
   const project = await service.archiveProject(req.params.id);
   await recordAudit({ userId: req.user!.sub, action: "ARCHIVE_PROJECT", resourceType: "Project", resourceId: project.id, ipAddress: req.ip });
   res.json({ project });
+});
+
+export const remove = asyncHandler(async (req: Request, res: Response) => {
+  const { confirmName } = z.object({ confirmName: z.string().min(1, "Escriba el nombre del proyecto para confirmar.") }).parse(req.body ?? {});
+  const project = await service.deleteProject(req.params.id, confirmName);
+  await recordAudit({
+    userId: req.user!.sub,
+    action: "DELETE_PROJECT",
+    resourceType: "Project",
+    resourceId: project.id,
+    ipAddress: req.ip,
+    metadata: { code: project.code, name: project.name, status: project.status },
+  });
+  res.status(204).end();
 });
 
 export const unarchive = asyncHandler(async (req: Request, res: Response) => {
