@@ -271,6 +271,8 @@ export const PhasesApi = {
   create: (projectId: string, data: any) => api.post(`/projects/${projectId}/phases`, data),
   update: (projectId: string, phaseId: string, data: any) => api.patch(`/projects/${projectId}/phases/${phaseId}`, data),
   remove: (projectId: string, phaseId: string) => api.delete(`/projects/${projectId}/phases/${phaseId}`),
+  setPercents: (projectId: string, percents: { id: string; percent: number }[]) =>
+    api.put<{ phases: Phase[] }>(`/projects/${projectId}/phases/percents`, { percents }).then((r) => r.data.phases),
 };
 
 // ---- Daily reports ----

@@ -25,6 +25,13 @@ export const createPhaseSchema = z.object({
   percent: z.number().min(0).max(100),
   responsibleUserId: z.string().optional(),
   estimatedDate: z.coerce.date().optional(),
+  /** Si la suma pasaría del 100 %, reduce las demás fases proporcionalmente para dejar espacio. */
+  rebalance: z.boolean().optional(),
+});
+
+/** Edita los porcentajes de varias fases a la vez (la suma final se valida en conjunto). */
+export const setPercentsSchema = z.object({
+  percents: z.array(z.object({ id: z.string().min(1), percent: z.number().min(0).max(100) })).min(1),
 });
 
 export const updatePhaseSchema = z.object({

@@ -102,19 +102,73 @@ async function assertProjectExists(projectId: string) {
   if (!project || project.deletedAt) throw HttpError.notFound("Proyecto no encontrado.");
 }
 
+const round2 = (n: number) => Math.round(n * 100) / 100;
+const completedSum = (phases: { percent: unknown; status: string }[]) =>
+  phases.filter((p) => p.status === "COMPLETED").reduce((s, p) => s + Number(p.percent), 0);
+
+/** Tras cambiar pesos, el avance sube o baja según cambió la suma de las fases completadas. */
+async function syncAfterWeightChange(projectId: string, doneBefore: number, db: Db = prisma) {
+  const phases = await db.projectPhase.findMany({ where: { projectId }, select: { percent: true, status: true } });
+  const delta = completedSum(phases) - doneBefore;
+  if (delta > 0.001) await syncProgressFromPhases(projectId, "raise", db);
+  else if (delta < -0.001) await syncProgressFromPhases(projectId, "lower", db, -delta);
+}
+
 export async function createPhase(projectId: string, input: CreatePhaseInput) {
   await assertProjectExists(projectId);
-  await assertPercentBudget(projectId, input.percent);
-  return prisma.projectPhase.create({
-    data: {
-      projectId,
-      name: input.name,
-      description: input.description,
-      order: input.order,
-      percent: input.percent,
-      responsibleUserId: input.responsibleUserId,
-      estimatedDate: input.estimatedDate,
-    },
+  const data = {
+    projectId,
+    name: input.name,
+    description: input.description,
+    order: input.order,
+    percent: input.percent,
+    responsibleUserId: input.responsibleUserId,
+    estimatedDate: input.estimatedDate,
+  };
+  if (!input.rebalance) {
+    await assertPercentBudget(projectId, input.percent);
+    return prisma.projectPhase.create({ data });
+  }
+
+  // Deja espacio para la nueva fase reduciendo las demás en proporción a su peso.
+  return prisma.$transaction(async (tx) => {
+    const others = await tx.projectPhase.findMany({ where: { projectId }, orderBy: { order: "asc" } });
+    const doneBefore = completedSum(others);
+    const sum = others.reduce((s, p) => s + Number(p.percent), 0);
+    const room = 100 - input.percent;
+    if (sum > room + 0.0001 && sum > 0) {
+      const scaled = others.map((p) => ({ id: p.id, percent: round2((Number(p.percent) * room) / sum) }));
+      // Corrige el redondeo en la fase de mayor peso para que la suma quede exacta.
+      const diff = round2(room - scaled.reduce((s, p) => s + p.percent, 0));
+      if (diff !== 0) {
+        const biggest = scaled.reduce((a, b) => (b.percent > a.percent ? b : a));
+        biggest.percent = Math.max(0, round2(biggest.percent + diff));
+      }
+      for (const p of scaled) await tx.projectPhase.update({ where: { id: p.id }, data: { percent: p.percent } });
+    }
+    const created = await tx.projectPhase.create({ data });
+    await syncAfterWeightChange(projectId, doneBefore, tx);
+    return created;
+  });
+}
+
+/** Cambia los porcentajes de varias fases en una sola operación; la suma total no puede pasar del 100 %. */
+export async function setPercents(projectId: string, percents: { id: string; percent: number }[]) {
+  await assertProjectExists(projectId);
+  return prisma.$transaction(async (tx) => {
+    const phases = await tx.projectPhase.findMany({ where: { projectId } });
+    const byId = new Map(percents.map((p) => [p.id, p.percent]));
+    for (const id of byId.keys()) {
+      if (!phases.some((p) => p.id === id)) throw HttpError.notFound("Fase no encontrada.");
+    }
+    const total = phases.reduce((s, p) => s + (byId.get(p.id) ?? Number(p.percent)), 0);
+    if (total > 100.0001) {
+      throw HttpError.badRequest(`Los porcentajes suman ${round2(total)} %: no pueden pasar del 100 %.`);
+    }
+    const doneBefore = completedSum(phases);
+    for (const [id, percent] of byId) await tx.projectPhase.update({ where: { id }, data: { percent } });
+    await syncAfterWeightChange(projectId, doneBefore, tx);
+    return tx.projectPhase.findMany({ where: { projectId }, orderBy: { order: "asc" } });
   });
 }
 
@@ -122,6 +176,9 @@ export async function updatePhase(projectId: string, phaseId: string, input: Upd
   const phase = await prisma.projectPhase.findUnique({ where: { id: phaseId } });
   if (!phase || phase.projectId !== projectId) throw HttpError.notFound("Fase no encontrada.");
   if (input.percent !== undefined) await assertPercentBudget(projectId, input.percent, phaseId);
+  const doneBefore = input.percent !== undefined && phase.status === "COMPLETED" && !input.status
+    ? completedSum(await prisma.projectPhase.findMany({ where: { projectId }, select: { percent: true, status: true } }))
+    : null;
 
   // Fecha real: se fija al completar; si la fase deja de estar completada, se limpia.
   let actualDate = input.actualDate;
@@ -141,6 +198,8 @@ export async function updatePhase(projectId: string, phaseId: string, input: Upd
     await dispatchEvent({ key: "PHASE_COMPLETED", projectName: project.name, projectId, phaseName: updated.name });
   } else if (input.status && input.status !== "COMPLETED" && phase.status === "COMPLETED") {
     await syncProgressFromPhases(projectId, "lower", prisma, Number(phase.percent));
+  } else if (doneBefore !== null) {
+    await syncAfterWeightChange(projectId, doneBefore);
   }
 
   return updated;
@@ -150,4 +209,6 @@ export async function deletePhase(projectId: string, phaseId: string) {
   const phase = await prisma.projectPhase.findUnique({ where: { id: phaseId } });
   if (!phase || phase.projectId !== projectId) throw HttpError.notFound("Fase no encontrada.");
   await prisma.projectPhase.delete({ where: { id: phaseId } });
+  // Si la fase estaba completada, su peso deja de contar en el avance.
+  if (phase.status === "COMPLETED") await syncProgressFromPhases(projectId, "lower", prisma, Number(phase.percent));
 }
