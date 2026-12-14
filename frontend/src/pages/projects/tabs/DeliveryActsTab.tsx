@@ -332,10 +332,7 @@ function ActFields({ form, setForm, project, defaults, disabled }: { form: Form;
             <p className="text-sm text-slate-600">
               Se usa el <b>{annexInfo.annex.docNumber}</b> del proyecto{" "}
               <span className={`ml-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${ANNEX_STATUS[annexInfo.annex.status].cls}`}>{ANNEX_STATUS[annexInfo.annex.status].label}</span>.{" "}
-              {annexInfo.annex.status === "SIGNED"
-                ? "Ya está firmado por separado, así que no se repite en esta hoja."
-                : "Se adjunta a esta hoja de entrega y el cliente lo firma junto con ella."}{" "}
-              Para cambiarlo vaya a la pestaña <b>Anexo I</b>.
+              Es un documento aparte: se descarga, envía y firma desde la pestaña <b>Anexo I</b>. Esta hoja de entrega se descarga y firma sola.
             </p>
           ) : (
             <p className="text-sm text-amber-700">

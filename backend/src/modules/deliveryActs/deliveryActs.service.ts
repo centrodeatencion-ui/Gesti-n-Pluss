@@ -331,7 +331,8 @@ export async function actDefaults(projectId: string) {
     technicianName: responsible ?? "",
     technicianPosition: "Técnico instalador",
     engineerName: report?.leaderName ?? "",
-    includeAnnex: projectAnnex ? projectAnnex.status !== "SIGNED" : isStarlink,
+    // Con el Anexo I del proyecto (Starlink) la hoja de entrega va sola; el anexo se firma aparte.
+    includeAnnex: false,
     annex,
     projectAnnex: projectAnnex ? { status: projectAnnex.status, number: projectAnnex.number } : null,
     clientEmails: project.client.contacts.filter((c) => c.email).map((c) => ({ name: c.name, email: c.email!, position: c.position })),
@@ -429,14 +430,11 @@ async function buildPdf(act: ActRow, evidence: [string, string][] | null, opts: 
   const project = await prisma.project.findUniqueOrThrow({ where: { id: act.projectId }, include: { client: true } });
   // Borrador: el Anexo I vigente del proyecto (paso 2). Enviada o firmada: la instantánea guardada al enviar.
   let includeAnnex = act.includeAnnex;
-  let annex = (act.annex ?? {}) as AnnexData;
-  if (act.status === "DRAFT") {
-    const projectAnnex = await prisma.serviceAnnex.findUnique({ where: { projectId: act.projectId } });
-    if (projectAnnex) {
-      includeAnnex = projectAnnex.status !== "SIGNED";
-      annex = annexWithDate(projectAnnex);
-    }
-  }
+  const annex = (act.annex ?? {}) as AnnexData;
+  // Si el proyecto tiene su propio Anexo I (proceso Starlink), ese es un documento aparte con su
+  // propia descarga y firma: la hoja de entrega sale sola.
+  const projectAnnex = await prisma.serviceAnnex.findUnique({ where: { projectId: act.projectId }, select: { id: true } });
+  if (projectAnnex) includeAnnex = false;
   const data: ActPdfData = {
     docNumber: actNumber(act.number),
     date: dateOnly(act.actDate),
@@ -512,7 +510,7 @@ export async function signActPhysically(projectId: string, actId: string, input:
   const pdfFile = path.join(projectDir(act.projectId, "reports"), `${number}-firmada-fisica-${randomBytes(4).toString("hex")}.pdf`);
   await fs.writeFile(pdfFile, pdf);
   const projectAnnex = await prisma.serviceAnnex.findUnique({ where: { projectId } });
-  const annexSnapshot = act.status === "DRAFT" && projectAnnex ? { includeAnnex: projectAnnex.status !== "SIGNED", annex: annexWithDate(projectAnnex) as object } : {};
+  const annexSnapshot = projectAnnex ? { includeAnnex: false } : {};
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { name: true } });
   const updated = await prisma.deliveryAct.update({
     where: { id: act.id },
@@ -578,8 +576,8 @@ export async function sendAct(projectId: string, actId: string, input: z.infer<t
   if (isStarlinkProject(project) && (!projectAnnex || projectAnnex.status === "DRAFT")) {
     throw HttpError.badRequest("Primero llene el Anexo I del proyecto (pestaña «Anexo I») y márquelo como completo; luego envíe la hoja de entrega.");
   }
-  // Instantánea del anexo: lo que firma el cliente queda fijo aunque luego se edite el proyecto.
-  const annexSnapshot = projectAnnex ? { includeAnnex: projectAnnex.status !== "SIGNED", annex: annexWithDate(projectAnnex) as object } : {};
+  // El Anexo I del proyecto se envía y firma por separado: la hoja de entrega va sola.
+  const annexSnapshot = projectAnnex ? { includeAnnex: false } : {};
   const sender = await prisma.user.findUnique({ where: { id: userId }, select: { name: true } });
   // Cada envío genera un enlace nuevo: los enlaces de envíos anteriores dejan de funcionar.
   const token = newToken();

@@ -94,7 +94,7 @@ const INCLUDE = {
 } satisfies Prisma.WorkReportInclude;
 
 /** Máximo de fotos por informe: el PDF se manda por correo y debe seguir siendo manejable. */
-const MAX_PHOTOS = 60;
+const MAX_PHOTOS = 150;
 
 // ---------------------------------------------------------------------------
 // CRUD
